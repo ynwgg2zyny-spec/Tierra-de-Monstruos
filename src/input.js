@@ -47,7 +47,7 @@ export function initInput(canvas) {
   });
 
   // Teclado
-  const map = { ShiftLeft: 'dodge', KeyF: 'skill', KeyQ: 'lock', KeyR: 'weapon', KeyC: 'cam', KeyI: 'bag', KeyB: 'bag', KeyT: 'eat', Escape: 'menu' };
+  const map = { KeyJ: 'jump', KeyG: 'drink', KeyZ: 'ammo', ShiftLeft: 'dodge', KeyF: 'skill', KeyQ: 'lock', KeyR: 'weapon', KeyC: 'cam', KeyI: 'bag', KeyB: 'bag', KeyT: 'eat', Escape: 'menu' };
   addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT') return;
     if (keys[e.code]) return; keys[e.code] = true;

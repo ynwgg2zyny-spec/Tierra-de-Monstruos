@@ -162,6 +162,18 @@ export function drinkCanteen() {
   const P = G.P; if (P.water <= 0) { toast('La cantimplora está vacía.', 'bad'); return; }
   P.water--; P.thirst = Math.min(100, P.thirst + 30); floatText(P, '+30 sed', 'good');
 }
+export function drinkBottle() {
+  const P = G.P; if (!(P.inv.botellaAgua > 0)) { toast('No tienes botellas de agua.', 'bad'); return; }
+  P.inv.botellaAgua--; P.inv.botella++; P.thirst = Math.min(100, P.thirst + 30); floatText(P, '+30 sed', 'good');
+}
+// Botón Beber: primero la cantimplora, luego las botellas de agua
+export function drinkAny() {
+  const P = G.P;
+  if (P.thirst >= 98) { floatText(P, 'No tienes sed'); return; }
+  if (P.items.cantimplora && P.water > 0) return drinkCanteen();
+  if (P.inv.botellaAgua > 0) return drinkBottle();
+  toast(P.items.cantimplora ? 'La cantimplora está vacía. Llénala en el río.' : 'No llevas agua. Fabrica una cantimplora o botellas.', 'bad');
+}
 export const FOOD = { asada: 32, fruta: 14, carne: 12 };
 export function eat(k) {
   const P = G.P; if (!P.inv[k]) return;

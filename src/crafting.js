@@ -1,11 +1,11 @@
 // Fabricación y campamento nómada
 import * as THREE from 'three';
 import { G, isNight } from './state.js';
-import { RECIPES, STRUCTS, STATION_POS, ARENA_POS } from './data.js';
+import { RECIPES, STRUCTS, STATION_POS, ARENA_POS, UPGRADE2, UPGRADE3_PRICE, WEAPONS } from './data.js';
 import { heightAt, isWater, nearby, destroyObject } from './world.js';
 import { mat } from './models.js';
 import { addOutline, OUTLINE } from './toon.js';
-import { equip } from './player.js';
+import { equip, equipArmor, weaponLvl, refreshWeapon } from './player.js';
 import { toast } from './ui.js';
 import { save } from './save.js';
 
@@ -21,7 +21,7 @@ export const nearCamp = (r = 7) => G.camp && Math.hypot(G.P.x - G.camp.x, G.P.z 
 export function needOk(need) { return !need || (nearCamp() && G.camp.parts[need]); }
 export function owned(rc) {
   const P = G.P;
-  return (rc.tool && P.tools[rc.tool]) || (rc.weapon && P.weapons.includes(rc.weapon)) || (rc.item && P.items[rc.item]);
+  return (rc.tool && P.tools[rc.tool]) || (rc.weapon && P.weapons.includes(rc.weapon)) || (rc.item && P.items[rc.item]) || (rc.armor && P.armors.includes(rc.armor));
 }
 
 export function craft(id) {
@@ -31,9 +31,34 @@ export function craft(id) {
   if (rc.tool) P.tools[rc.tool] = true;
   if (rc.weapon) { P.weapons.push(rc.weapon); equip(rc.weapon); }
   if (rc.item) { P.items[rc.item] = true; if (rc.item === 'cantimplora') P.water = 0; }
-  if (rc.give) for (const [k, v] of Object.entries(rc.give)) P.inv[k] += v;
+  if (rc.armor) { P.armors.push(rc.armor); equipArmor(rc.armor); }
+  if (rc.give) for (const [k, v] of Object.entries(rc.give)) P.inv[k] = (P.inv[k] || 0) + v;
   toast(`Has fabricado: ${rc.n}`, 'good'); save();
   return true;
+}
+
+/* ---------------- Mejora de armas ---------------- */
+// Nivel 2: en la mesa de trabajo con materiales
+export function upgradeAtBench(id) {
+  const P = G.P, c = costOf(UPGRADE2[id]);
+  if (!UPGRADE2[id] || weaponLvl(id) !== 1 || !hasAll(c) || !needOk('mesa')) return false;
+  pay(c); P.wlvl[id] = 2; if (P.weapon === id) refreshWeapon();
+  toast(`${WEAPONS[id].n} mejorada a nivel 2.`, 'good'); save(); return true;
+}
+// Nivel 3: en el mercado, pagando jade
+export function upgradeAtMerchant(id) {
+  const P = G.P;
+  if (weaponLvl(id) !== 2 || P.jade < UPGRADE3_PRICE) return false;
+  P.jade -= UPGRADE3_PRICE; P.wlvl[id] = 3; if (P.weapon === id) refreshWeapon();
+  toast(`${WEAPONS[id].n} mejorada a nivel 3 (máximo).`, 'good'); save(); return true;
+}
+// Untar flechas con una botella de veneno: hasta 6 flechas normales pasan a envenenadas
+export function poisonArrows() {
+  const P = G.P;
+  if (!(P.inv.botellaVeneno > 0)) return toast('Necesitas una botella de veneno.', 'bad');
+  const n = Math.min(6, P.inv.flechas); if (!n) return toast('No tienes flechas normales que envenenar.', 'bad');
+  P.inv.botellaVeneno--; P.inv.botella++; P.inv.flechas -= n; P.inv.flechasVeneno += n;
+  toast(`Envenenas ${n} flechas. La botella queda vacía.`, 'good'); save();
 }
 
 export function canPlaceCamp() {
@@ -66,14 +91,17 @@ export function cook(all) {
   const n = all ? P.inv.carne : Math.min(1, P.inv.carne);
   P.inv.carne -= n; P.inv.asada += n; if (n) toast(`Has asado ${n} de carne.`, 'good');
 }
+export const canSleepNow = () => G.time >= 0.75 || G.time < 0.23;
 export function sleep() {
   const P = G.P;
   if (!G.camp?.parts.refugio) return toast('Necesitas un refugio para dormir.', 'bad');
-  if (!isNight()) return toast('Solo puedes dormir de noche.', 'bad');
+  if (!canSleepNow()) return toast('Solo puedes descansar desde el atardecer (18:00) hasta el amanecer.', 'bad');
   if (G.creatures.some(c => !c.dead && c.aggro && Math.hypot(c.x - P.x, c.z - P.z) < 20)) return toast('No puedes dormir con enemigos cerca.', 'bad');
   if (G.time > 0.5) G.day++;
-  G.time = 0.26; P.hp = P.maxHp; P.hunger = Math.max(0, P.hunger - 18); P.thirst = Math.max(0, P.thirst - 22); P.temp = 52; P.wet = 0;
-  toast(`Duermes hasta el amanecer. Día ${G.day}.`, 'good'); save();
+  G.time = 0.26; P.hp = P.maxHp; P.stamina = 100; P.status.veneno = 0; P.status.sangrado = 0;
+  P.hunger = Math.max(0, P.hunger - 18); P.thirst = Math.max(0, P.thirst - 22); P.temp = 52; P.wet = 0;
+  const f = document.getElementById('fade'); if (f) { f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
+  toast(`Descansas hasta el amanecer. Día ${G.day}: vida y energía al máximo, heridas curadas. Tienes algo de hambre y sed.`, 'good', 6); save();
 }
 
 // Despeja la vegetación donde se monta el campamento

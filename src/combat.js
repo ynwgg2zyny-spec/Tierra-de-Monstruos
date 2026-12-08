@@ -4,6 +4,7 @@ import { toonMat, addOutline, OUTLINE } from './toon.js';
 import { G } from './state.js';
 import { heightAt } from './world.js';
 import { R, playerHurtFx, respawn } from './player.js';
+import { ARMORS } from './data.js';
 import { rnd } from './noise.js';
 
 const projs = [], teles = [], waves = [], parts = [], floats = [];
@@ -19,6 +20,8 @@ export function damageEnemy(e, dmg, from, opts = {}) {
   if (e.dead) return;
   dmg = Math.round(dmg);
   e.hurt(dmg, from, opts);
+  if (opts.burn) { e.burn = Math.max(e.burn || 0, opts.burn); floatText({ x: e.x, y: (e.y || 0) + (e.h || 1.4) + 0.6, z: e.z }, 'Quemado', 'crit'); }
+  if (opts.poison) { e.poison = Math.max(e.poison || 0, opts.poison); floatText({ x: e.x, y: (e.y || 0) + (e.h || 1.4) + 0.6, z: e.z }, 'Envenenado', 'good'); }
   floatText({ x: e.x, y: (e.y || 0) + (e.h || 1.4), z: e.z }, String(dmg), opts.heavy ? 'crit' : 'dmg');
   burst({ x: e.x, y: (e.y || 0) + 1, z: e.z }, '#b0232a', opts.heavy ? 10 : 5);
 }
@@ -27,6 +30,7 @@ export function hurtPlayer(dmg, from, opts = {}) {
   const P = G.P;
   if (R.iframes > 0) { if (R.roll > 0 && !opts.silent) floatText({ x: P.x, y: P.y + 2, z: P.z }, '¡Esquivado!', 'good'); return false; }
   dmg *= P.cls === 'superviviente' ? 0.85 : 1;
+  if (P.armor) dmg *= 1 - ARMORS[P.armor].def;
   P.hp -= dmg; R.iframes = 0.45; playerHurtFx();
   G.shake = Math.max(G.shake, Math.min(0.6, dmg / 30));
   floatText({ x: P.x, y: P.y + 2, z: P.z }, '-' + Math.round(dmg), 'bad');
@@ -47,11 +51,21 @@ export function playerDied() {
 
 /* ---------------- Proyectiles ---------------- */
 const arrowGeo = new THREE.BoxGeometry(0.05, 0.05, 0.8), arrowMat = toonMat('#e9e2d0');
+const arrowMats = { fire: new THREE.MeshBasicMaterial({ color: 0xff8a2a }), poison: toonMat('#6ad04a', { emissive: 0x2f8a20, emissiveIntensity: 0.6 }) };
+const tipGeo = new THREE.ConeGeometry(0.1, 0.28, 5).rotateX(Math.PI / 2);
 const rockGeo = new THREE.DodecahedronGeometry(0.8, 0), rockMat = toonMat('#8e8676');
-export function spawnArrow(pos, dir, dmg, speed) {
-  const m = new THREE.Mesh(arrowGeo, arrowMat); G.scene.add(m);
+// fx: null (normal) | 'fire' (quema) | 'poison' (envenena)
+export function spawnArrow(pos, dir, dmg, speed, fx = null) {
+  const m = new THREE.Mesh(arrowGeo, fx ? arrowMats[fx] : arrowMat); G.scene.add(m);
+  if (fx) { const tip = new THREE.Mesh(tipGeo, arrowMats[fx]); tip.position.z = 0.42; m.add(tip); }
   const l = Math.hypot(dir.x, dir.y, dir.z);
-  projs.push({ kind: 'arrow', m, x: pos.x, y: pos.y, z: pos.z, vx: dir.x / l * speed, vy: dir.y / l * speed, vz: dir.z / l * speed, dmg, life: 2.5 });
+  projs.push({ kind: 'arrow', m, fx, x: pos.x, y: pos.y, z: pos.z, vx: dir.x / l * speed, vy: dir.y / l * speed, vz: dir.z / l * speed, dmg, life: 2.5, trail: 0 });
+}
+// Onda solo visual (aterrizaje del ataque en salto)
+export function shockwaveFx(x, z, r) {
+  const m = new THREE.Mesh(waveGeo, new THREE.MeshBasicMaterial({ color: 0xe8d6a8, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.position.set(x, heightAt(x, z) + 0.15, z); G.scene.add(m);
+  waves.push({ m, x, z, r: 0.4, dmg: 0, speed: r * 5, maxR: r, hit: true, fx: true });
 }
 // Roca en parábola hacia un punto (lanzada por el jefe), con marca en el suelo
 export function spawnRock(from, tx, tz, dmg, T = 1.15) {
@@ -112,10 +126,14 @@ export function updateCombat(dt) {
     let done = p.life <= 0;
     if (p.kind === 'arrow') {
       p.m.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
+      if (p.fx && (p.trail -= dt) <= 0) { p.trail = 0.05; burst({ x: p.x, y: p.y, z: p.z }, p.fx === 'fire' ? '#ffb03a' : '#7be05a', 1); }
       for (const e of enemies()) {
         const ey = (e.y || 0);
         if (Math.hypot(e.x - p.x, e.z - p.z) < e.r + 0.35 && p.y > ey - 0.2 && p.y < ey + (e.h || 1.4) + 0.5) {
-          damageEnemy(e, p.dmg, { x: p.x - p.vx, z: p.z - p.vz }, {}); done = true; break;
+          const opts = {};
+          if (p.fx === 'fire') opts.burn = G.weather.rain > 0.5 ? 2.5 : 5;
+          if (p.fx === 'poison') opts.poison = 8;
+          damageEnemy(e, p.dmg, { x: p.x - p.vx, z: p.z - p.vz }, opts); done = true; break;
         }
       }
       if (p.y < heightAt(p.x, p.z)) done = true;
@@ -137,8 +155,8 @@ export function updateCombat(dt) {
   }
   for (let i = waves.length - 1; i >= 0; i--) {
     const w = waves[i]; w.r += w.speed * dt; w.m.scale.setScalar(w.r); w.m.material.opacity = 0.85 * (1 - w.r / w.maxR);
-    const d = Math.hypot(P.x - w.x, P.z - w.z);
-    if (!w.hit && Math.abs(d - w.r) < 0.7) { if (hurtPlayer(w.dmg, w, { kb: 2.5, silent: false })) w.hit = true; }
+    const d = Math.hypot(P.x - w.x, P.z - w.z), airborne = P.y - heightAt(P.x, P.z) > 0.45; // saltando se esquiva la onda
+    if (!w.hit && !airborne && Math.abs(d - w.r) < 0.7) { if (hurtPlayer(w.dmg, w, { kb: 2.5, silent: false })) w.hit = true; }
     if (w.r >= w.maxR) { G.scene.remove(w.m); waves.splice(i, 1); }
   }
   for (let i = parts.length - 1; i >= 0; i--) {
@@ -154,6 +172,13 @@ export function updateCombat(dt) {
     f.el.style.transform = `translate(${(v3.x * 0.5 + 0.5) * W}px, ${(-v3.y * 0.5 + 0.5) * H}px) translate(-50%,-50%)`;
     f.el.style.opacity = f.t > 0.7 ? (1.1 - f.t) / 0.4 : 1;
   }
+}
+// Daño continuo de fuego y veneno en enemigos (devuelve el daño de este frame)
+export function dotTick(e, dt) {
+  let d = 0;
+  if (e.burn > 0) { e.burn -= dt; d += 5 * dt; if (Math.random() < dt * 10) burst({ x: e.x + rnd(-0.4, 0.4), y: (e.y || 0) + 0.8, z: e.z + rnd(-0.4, 0.4) }, '#ff9a30', 1); }
+  if (e.poison > 0) { e.poison -= dt; d += 3.5 * dt; if (Math.random() < dt * 5) burst({ x: e.x, y: (e.y || 0) + 1, z: e.z }, '#7be05a', 1); }
+  return d;
 }
 export function clearCombat() {
   for (const p of projs) { G.scene.remove(p.m); removeTele(p.tele); } projs.length = 0;

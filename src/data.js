@@ -28,6 +28,8 @@ export const RES = {
   madera: 'Madera', piedra: 'Piedra', liana: 'Liana', fibra: 'Fibra', hierba: 'Hierba medicinal',
   obsidiana: 'Obsidiana', fruta: 'Fruta', carne: 'Carne cruda', asada: 'Carne asada', piel: 'Piel',
   venda: 'Venda', antidoto: 'Antídoto', botiquin: 'Botiquín', flechas: 'Flechas', colmillo: 'Colmillo de Gorila',
+  botella: 'Botella vacía', botellaAgua: 'Botella de agua', botellaVeneno: 'Botella de veneno',
+  flechasFuego: 'Flechas de fuego', flechasVeneno: 'Flechas envenenadas',
 };
 
 // cost: recursos; out: lo que da; need: 'mesa' | 'hoguera' (estructura del campamento cercana)
@@ -39,6 +41,11 @@ export const RECIPES = [
   { id: 'arco', n: 'Arco', d: 'Arma a distancia · daño 15. Usa flechas.', cost: { madera: 4, liana: 3, fibra: 3 }, weapon: 'arco', need: 'mesa' },
   { id: 'flechas', n: 'Flechas ×6', d: 'Munición para el arco.', cost: { madera: 2, piedra: 1, fibra: 2 }, give: { flechas: 6 } },
   { id: 'machete', n: 'Machete de obsidiana', d: 'Arma · daño 19 · provoca sangrado.', cost: { madera: 2, obsidiana: 4, liana: 2 }, weapon: 'machete', need: 'mesa' },
+  { id: 'flechasFuego', n: 'Flechas de fuego ×3', d: 'Queman al enemigo unos segundos y asustan a las fieras. Con lluvia queman menos.', cost: { flechas: 3, fibra: 1, madera: 1 }, give: { flechasFuego: 3 }, need: 'hoguera' },
+  { id: 'botella', n: 'Botella de calabaza', d: 'Llénala de agua en el río o de veneno arrancando plantas venenosas (sin envenenarte).', cost: { madera: 1, liana: 1, fibra: 1 }, give: { botella: 1 } },
+  { id: 'armPiel', n: 'Armadura de piel', d: 'Ligera · −15 % de daño recibido.', cost: { piel: 3, fibra: 2 }, armor: 'piel', need: 'mesa' },
+  { id: 'armCuero', n: 'Armadura de madera y cuero', d: 'Media · −30 % de daño · rodar y saltar gastan +25 % de energía.', cost: { piel: 2, madera: 5, liana: 3 }, armor: 'cuero', need: 'mesa' },
+  { id: 'armHueso', n: 'Armadura de hueso de Gorila', d: 'Pesada · −45 % de daño · rodar y saltar gastan +50 % de energía.', cost: { colmillo: 1, piel: 3, piedra: 6 }, armor: 'hueso', need: 'mesa' },
   { id: 'venda', n: 'Venda', d: 'Recupera 20 de vida y detiene el sangrado.', cost: { fibra: 3 }, give: { venda: 1 } },
   { id: 'antidoto', n: 'Antídoto', d: 'Cura el veneno.', cost: { hierba: 3, fruta: 1 }, give: { antidoto: 1 }, need: 'hoguera' },
   { id: 'cantimplora', n: 'Cantimplora', d: 'Guarda 3 tragos de agua. Se llena en el río o con lluvia.', cost: { piel: 1, liana: 1 }, item: 'cantimplora' },
@@ -48,7 +55,7 @@ export const RECIPES = [
 export const STRUCTS = [
   { id: 'hoguera', n: 'Hoguera', d: 'Crea tu campamento aquí. Cura, calienta, asa carne y ahuyenta animales.', cost: { madera: 5, piedra: 3 } },
   { id: 'refugio', n: 'Refugio de hojas', d: 'Te protege de la lluvia. Permite dormir hasta el amanecer.', cost: { madera: 8, fibra: 6, liana: 3 } },
-  { id: 'mesa', n: 'Mesa de trabajo', d: 'Desbloquea arco y machete.', cost: { madera: 6, piedra: 4 } },
+  { id: 'mesa', n: 'Mesa de trabajo', d: 'Desbloquea arco, machete, armaduras y mejoras de armas.', cost: { madera: 6, piedra: 4 } },
   { id: 'empalizada', n: 'Empalizada', d: 'Ningún animal entra en el campamento.', cost: { madera: 14, liana: 5 } },
 ];
 
@@ -59,6 +66,20 @@ export const CREATURES = {
   tigre: { n: 'Tigre', hp: 85, dmg: 16, spd: 4.7, beh: 'terr', r: 0.75, drops: { carne: 3, piel: 2 }, jade: [4, 6], color: '#d9822b', windup: 0.45, range: 2.3, bleed: true },
 };
 
+// Armaduras: def = daño que absorben; st = multiplicador de energía al rodar y saltar
+export const ARMORS = {
+  piel: { n: 'Armadura de piel', def: 0.15, st: 1 },
+  cuero: { n: 'Armadura de madera y cuero', def: 0.3, st: 1.25 },
+  hueso: { n: 'Armadura de hueso de Gorila', def: 0.45, st: 1.5 },
+};
+// Mejora de armas: nivel 2 en la mesa de trabajo (materiales), nivel 3 en el mercado (jade)
+export const WEAPON_LVL = [0, 1, 1.3, 1.65]; // multiplicador de daño por nivel
+export const UPGRADE2 = {
+  garrote: { piedra: 3, liana: 2 }, hacha: { piedra: 4, liana: 2, piel: 1 }, pala: { piedra: 4, liana: 2, piel: 1 },
+  lanza: { obsidiana: 1, liana: 2, piel: 1 }, machete: { obsidiana: 2, piel: 1, liana: 1 }, arco: { liana: 3, fibra: 3, piel: 1 },
+};
+export const UPGRADE3_PRICE = 20;
+
 export const BOSS = { n: 'Gorila gigante', hp: 900, dmg: 22 };
 
 export const SHOP = [
@@ -68,6 +89,7 @@ export const SHOP = [
   { id: 'carne', n: 'Carne asada ×2', d: 'Comida lista.', price: 4, give: { asada: 2 } },
   { id: 'arco', n: 'Arco', d: 'Arma a distancia.', price: 20, weapon: 'arco' },
   { id: 'cantimplora', n: 'Cantimplora', d: 'Lleva agua contigo.', price: 6, item: 'cantimplora' },
+  { id: 'botella', n: 'Botella vacía', d: 'Para agua o veneno.', price: 3, give: { botella: 1 } },
 ];
 export const SELL = [['madera', 4, 1], ['piedra', 4, 1], ['fibra', 4, 1], ['fruta', 3, 1], ['carne', 1, 1], ['piel', 1, 3], ['obsidiana', 1, 3]];
 

@@ -1,9 +1,9 @@
 // Interfaz: HUD, avisos, hojas (mochila, campamento, estación, pausa) y minimapa
 import { G, isNight } from './state.js';
-import { RES, RECIPES, STRUCTS, WEAPONS, SHOP, SELL, OBJECTIVES, CLASSES, STATION_POS, ARENA_POS, WORLD } from './data.js';
-import { R, equip, cam } from './player.js';
-import { craft, buildStruct, costOf, hasAll, needOk, owned, nearCamp, moveCampHere, cook, sleep } from './crafting.js';
-import { useItem, drinkCanteen, tempLabel, FOOD } from './survival.js';
+import { RES, RECIPES, STRUCTS, WEAPONS, SHOP, SELL, OBJECTIVES, CLASSES, STATION_POS, ARENA_POS, WORLD, ARMORS, UPGRADE2, UPGRADE3_PRICE, WEAPON_LVL } from './data.js';
+import { R, equip, cam, weaponLvl, weaponDmg, equipArmor, AMMO } from './player.js';
+import { craft, buildStruct, costOf, hasAll, needOk, owned, nearCamp, moveCampHere, cook, sleep, canSleepNow, upgradeAtBench, upgradeAtMerchant, poisonArrows } from './crafting.js';
+import { useItem, drinkCanteen, drinkBottle, tempLabel, FOOD } from './survival.js';
 import { minimapCanvas } from './world.js';
 import { getTigerHomes } from './creatures.js';
 import { save } from './save.js';
@@ -24,6 +24,12 @@ export function initUI(opts) {
     if (a === 'struct') buildStruct(v);
     if (a === 'use') useItem(v);
     if (a === 'canteen') drinkCanteen();
+    if (a === 'bottle') drinkBottle();
+    if (a === 'poisonArrows') poisonArrows();
+    if (a === 'armor') equipArmor(v || null);
+    if (a === 'ammo') { G.P.ammo = v; toast(`Munición: ${RES[v]}`); }
+    if (a === 'upg2') upgradeAtBench(v);
+    if (a === 'upg3') upgradeAtMerchant(v);
     if (a === 'equip') equip(v);
     if (a === 'moveCamp') moveCampHere();
     if (a === 'cook') cook(v === 'all');
@@ -66,12 +72,15 @@ function bag() {
   let h = head('Mochila', `${P.jade} de jade · Día ${G.day}`) + '<div class="sh-body">' + tb;
   if (cur === 'inv') {
     h += '<div class="sec">Recursos</div><div class="grid2">';
-    for (const k of ['madera', 'piedra', 'liana', 'fibra', 'hierba', 'obsidiana', 'piel', 'flechas', 'colmillo']) h += `<div class="chip">${RES[k]}<b>${P.inv[k]}</b></div>`;
+    for (const k of ['madera', 'piedra', 'liana', 'fibra', 'hierba', 'obsidiana', 'piel', 'colmillo', 'flechas', 'flechasFuego', 'flechasVeneno', 'botella']) h += `<div class="chip">${RES[k]}<b>${P.inv[k] || 0}</b></div>`;
     h += '</div><div class="sec">Comida y curas</div>';
     for (const k of ['asada', 'fruta', 'carne']) if (P.inv[k]) h += row(`${RES[k]} ×${P.inv[k]}`, `+${FOOD[k]} de comida${k === 'carne' ? ' · puede envenenar' : ''}`, `<button class="btn" data-a="use" data-v="${k}">Comer</button>`);
     for (const k of ['venda', 'antidoto', 'botiquin']) if (P.inv[k]) h += row(`${RES[k]} ×${P.inv[k]}`, { venda: '+20 vida, cura sangrado', antidoto: 'Cura veneno', botiquin: '+50 vida' }[k], `<button class="btn" data-a="use" data-v="${k}">Usar</button>`);
     if (P.items.cantimplora) h += row(`Cantimplora ${P.water}/3`, 'Llénala en el río o bajo la lluvia.', `<button class="btn" data-a="canteen" ${P.water ? '' : 'disabled'}>Beber</button>`);
-    if (!['asada', 'fruta', 'carne', 'venda', 'antidoto', 'botiquin'].some(k => P.inv[k]) && !P.items.cantimplora) h += '<p class="note">No llevas comida ni curas.</p>';
+    if (P.inv.botellaAgua) h += row(`Botella de agua ×${P.inv.botellaAgua}`, '+30 de sed. La botella queda vacía para volver a llenarla.', '<button class="btn" data-a="bottle">Beber</button>');
+    if (P.inv.botellaVeneno) h += row(`Botella de veneno ×${P.inv.botellaVeneno}`, `Envenena hasta 6 flechas normales (tienes ${P.inv.flechas}).`, `<button class="btn" data-a="poisonArrows" ${P.inv.flechas ? '' : 'disabled'}>Envenenar</button>`);
+    if (P.inv.botella) h += `<p class="note">Botellas vacías: ${P.inv.botella}. Llénalas de agua bebiendo en el río, o de veneno arrancando una planta venenosa (así no te envenenas).</p>`;
+    if (!['asada', 'fruta', 'carne', 'venda', 'antidoto', 'botiquin', 'botellaAgua', 'botellaVeneno'].some(k => P.inv[k]) && !P.items.cantimplora) h += '<p class="note">No llevas comida ni curas.</p>';
     h += '<div class="sec">Campamento</div>';
     if (!G.camp) h += `<p class="note">Aún no tienes campamento. Constrúyelo en la pestaña Fabricar (Hoguera).</p>`;
     else if (!nearCamp(9)) h += row('Trasladar campamento aquí', 'Campamento nómada: recoges todo lo construido y lo montas donde estás.', `<button class="btn" data-a="moveCamp">Trasladar</button>`);
@@ -88,7 +97,14 @@ function bag() {
   }
   if (cur === 'equip') {
     h += '<div class="sec">Armas</div>';
-    for (const w of P.weapons) { const W = WEAPONS[w]; h += row(W.n, W.ranged ? `A distancia · daño ${W.dmg} · ${P.inv.flechas} flechas` : `Daño ${W.dmg} · alcance ${W.reach}${W.bleed ? ' · sangrado' : ''}`, P.weapon === w ? '<span class="status" style="--c:#e2a440">Equipada</span>' : `<button class="btn" data-a="equip" data-v="${w}">Equipar</button>`); }
+    for (const w of P.weapons) { const W = WEAPONS[w], lv = w === 'punos' ? '' : ` · nv ${weaponLvl(w)}`; h += row(W.n + lv, W.ranged ? `A distancia · daño ${Math.round(weaponDmg(w))}` : `Daño ${Math.round(weaponDmg(w))} · alcance ${W.reach}${W.bleed ? ' · sangrado' : ''}`, P.weapon === w ? '<span class="status" style="--c:#e2a440">Equipada</span>' : `<button class="btn" data-a="equip" data-v="${w}">Equipar</button>`); }
+    if (P.weapons.includes('arco')) {
+      h += '<div class="sec">Munición del arco</div>';
+      for (const k of AMMO) h += row(`${RES[k]} ×${P.inv[k] || 0}`, { flechas: 'Normales.', flechasFuego: 'Queman y asustan a las fieras.', flechasVeneno: 'Envenenan: daño durante unos segundos.' }[k], P.ammo === k ? '<span class="status" style="--c:#e2a440">En uso</span>' : `<button class="btn" data-a="ammo" data-v="${k}" ${P.inv[k] ? '' : 'disabled'}>Usar</button>`);
+    }
+    h += '<div class="sec">Armadura</div>';
+    if (!P.armors.length) h += '<p class="note">No tienes armaduras. Fabrícalas con la mesa de trabajo del campamento.</p>';
+    for (const a of P.armors) { const A = ARMORS[a]; h += row(A.n, `−${Math.round(A.def * 100)} % de daño${A.st > 1 ? ` · rodar y saltar +${Math.round((A.st - 1) * 100)} % energía` : ''}`, P.armor === a ? '<button class="btn" data-a="armor" data-v="">Quitar</button>' : `<button class="btn" data-a="armor" data-v="${a}">Poner</button>`); }
     h += '<div class="sec">Herramientas y objetos</div><div class="grid2">';
     const list = [['hacha', 'Hacha', P.tools.hacha], ['pico', 'Pico', P.tools.pico], ['cantimplora', 'Cantimplora', P.items.cantimplora], ['antorcha', 'Antorcha', P.items.antorcha]];
     for (const [, n, has] of list) h += `<div class="chip">${n}<b>${has ? '✓' : '—'}</b></div>`;
@@ -101,7 +117,7 @@ function bag() {
 /* Campamento */
 export function openCamp() { openSheet(campSheet); }
 function campSheet() {
-  const P = G.P, cp = G.camp.parts, [cur, tb] = tabs('camp', [['build', 'Construir'], ['cook', 'Cocina'], ['rest', 'Descanso']]);
+  const P = G.P, cp = G.camp.parts, [cur, tb] = tabs('camp', [['build', 'Construir'], ['cook', 'Cocina'], ['upg', 'Mejorar'], ['rest', 'Descanso']]);
   let h = head('Campamento', 'Tu base nómada en la jungla') + '<div class="sh-body">' + tb;
   if (cur === 'build') for (const s of STRUCTS) { const c = costOf(s.cost); h += row(s.n, `${s.d}${cp[s.id] ? '' : '<br>' + costTxt(c)}`, cp[s.id] ? '<span class="status" style="--c:#87ba6b">Construido</span>' : `<button class="btn" data-a="struct" data-v="${s.id}" ${hasAll(c) ? '' : 'disabled'}>Construir</button>`); }
   if (cur === 'cook') {
@@ -110,9 +126,22 @@ function campSheet() {
     const rc = RECIPES.find(r => r.id === 'antidoto'), c = costOf(rc.cost);
     h += row(rc.n, `${rc.d}<br>${costTxt(c)}`, `<button class="btn" data-a="craft" data-v="antidoto" ${hasAll(c) && cp.hoguera ? '' : 'disabled'}>Preparar</button>`);
   }
+  if (cur === 'upg') {
+    if (!cp.mesa) h += '<p class="note">Construye la mesa de trabajo para mejorar tus armas.</p>';
+    else {
+      h += '<p class="note">Nivel 2 aquí con materiales. El nivel 3 (máximo) se compra con jade en el mercado de la estación.</p>';
+      for (const w of P.weapons) {
+        if (!UPGRADE2[w]) continue;
+        const lv = weaponLvl(w), c = costOf(UPGRADE2[w]);
+        h += row(`${WEAPONS[w].n} · nv ${lv}`, lv === 1 ? `Daño ${Math.round(weaponDmg(w))} → ${Math.round(WEAPONS[w].dmg * WEAPON_LVL[2])}<br>${costTxt(c)}` : lv === 2 ? 'Nivel 2. El nivel 3 está en el mercado.' : 'Nivel máximo.',
+          lv === 1 ? `<button class="btn" data-a="upg2" data-v="${w}" ${hasAll(c) ? '' : 'disabled'}>Mejorar</button>` : `<span class="status" style="--c:#87ba6b">Nv ${lv}</span>`);
+      }
+    }
+  }
   if (cur === 'rest') {
-    h += `<p class="note">Junto a la hoguera recuperas vida rápidamente y te secas. ${isNight() ? 'Es de noche.' : 'Es de día.'}</p>`;
-    h += row('Dormir hasta el amanecer', cp.refugio ? 'Recuperas toda la vida. Gastas algo de comida y agua.' : 'Necesitas construir un refugio.', `<button class="btn solid" data-a="sleep" ${cp.refugio && isNight() ? '' : 'disabled'}>Dormir</button>`);
+    const ok = canSleepNow();
+    h += `<p class="note">Junto a la hoguera recuperas vida rápidamente y te secas. ${ok ? 'Ya puedes descansar.' : 'Se puede descansar desde el atardecer (18:00).'}</p>`;
+    h += row('Descansar hasta el amanecer', cp.refugio ? 'Vida y energía al máximo, se curan veneno y sangrado. Al despertar tendrás algo de hambre y sed.' : 'Necesitas construir un refugio.', `<button class="btn solid" data-a="sleep" ${cp.refugio && ok ? '' : 'disabled'}>Descansar</button>`);
   }
   return h + '</div>';
 }
@@ -132,13 +161,22 @@ function buy(id) {
 }
 function sell(i) { const [k, n, price] = SELL[i], P = G.P; if (P.inv[k] < n) return; P.inv[k] -= n; P.jade += price; }
 function station() {
-  const P = G.P, [cur, tb] = tabs('station', [['buy', 'Comprar'], ['sell', 'Vender'], ['rail', 'Vías']]);
+  const P = G.P, [cur, tb] = tabs('station', [['buy', 'Comprar'], ['sell', 'Vender'], ['upg', 'Mejorar'], ['rail', 'Vías']]);
   let h = head('Estación de la Jungla', `Tienes <b style="color:#4fbf7a">${P.jade} de jade</b>`) + '<div class="sh-body">' + tb;
   if (cur === 'buy') for (const it of SHOP) {
     const has = (it.weapon && P.weapons.includes(it.weapon)) || (it.item && P.items[it.item]);
     h += row(it.n, it.d, has ? '<span class="status" style="--c:#87ba6b">Tienes</span>' : `<button class="btn" data-a="buy" data-v="${it.id}" ${P.jade >= it.price ? '' : 'disabled'}>${it.price} jade</button>`);
   }
   if (cur === 'sell') SELL.forEach(([k, n, p], i) => { h += row(`${n} × ${RES[k]}`, `Tienes ${P.inv[k]}`, `<button class="btn" data-a="sell" data-v="${i}" ${P.inv[k] >= n ? '' : 'disabled'}>+${p} jade</button>`); });
+  if (cur === 'upg') {
+    h += `<p class="note">El herrero del mercado lleva tus armas de nivel 2 al nivel 3 (máximo) por ${UPGRADE3_PRICE} de jade. El nivel 2 se hace en la mesa de tu campamento.</p>`;
+    for (const w of P.weapons) {
+      if (!UPGRADE2[w]) continue;
+      const lv = weaponLvl(w);
+      h += row(`${WEAPONS[w].n} · nv ${lv}`, lv === 2 ? `Daño ${Math.round(weaponDmg(w))} → ${Math.round(WEAPONS[w].dmg * WEAPON_LVL[3])}` : lv === 1 ? 'Primero mejórala a nivel 2 en la mesa de trabajo.' : 'Nivel máximo.',
+        lv === 2 ? `<button class="btn" data-a="upg3" data-v="${w}" ${P.jade >= UPGRADE3_PRICE ? '' : 'disabled'}>${UPGRADE3_PRICE} jade</button>` : `<span class="status" style="--c:${lv === 3 ? '#87ba6b' : '#8a96a0'}">Nv ${lv}</span>`);
+    }
+  }
   if (cur === 'rail') {
     h += `<p class="note">Desde aquí partirán las vías hacia los otros cuatro territorios: Desierto, Montañas, Lagos y Cuevas.</p>`;
     h += G.defeated ? `<p class="note"><span class="status" style="--c:#87ba6b">Gorila gigante derrotado</span><br><br>La estación está lista para tender vías. Los demás territorios llegarán en las próximas versiones del juego.</p>`
@@ -155,8 +193,10 @@ function pause() {
     <div class="sec">Controles</div>
     <p class="note"><b>Mover:</b> joystick en la mitad izquierda · <b>Cámara:</b> arrastra en la mitad derecha<br>
     <b>Atacar:</b> toca; mantén para golpe cargado · <b>Rodar:</b> esquiva con invulnerabilidad<br>
+    <b>Saltar:</b> salta las ondas del Gorila · <b>Atacar en el aire:</b> caes golpeando el suelo alrededor<br>
     <b>Fijar:</b> centra la cámara en un enemigo · <b>Acción:</b> talar, recoger, beber, abrir<br>
-    Teclado: WASD, flechas, Espacio, Mayús, E, F, Q, R, C, I.</p>
+    <b>Beber:</b> cantimplora o botellas · <b>Flecha:</b> cambia el tipo de flecha (con el arco)<br>
+    Teclado: WASD, flechas, Espacio (atacar), J (saltar), Mayús (rodar), E, F, Q, R, C, I, G (beber), Z (flecha).</p>
     <div class="m-actions" style="margin-top:12px"><button class="big" data-a="resume">Seguir jugando</button><button class="big alt" data-a="quit">Guardar y salir al menú</button></div></div>`;
 }
 
@@ -183,6 +223,12 @@ export function updateHud(dt) {
     $('#btnSkill').style.setProperty('--cd', Math.max(0, R.skillCd / 25));
     $('#btnLock').classList.toggle('on', !!R.lock);
     $('#btnWeapon').textContent = WEAPONS[P.weapon].n.split(' ')[0];
+    const ammoB = $('#btnAmmo'); ammoB.hidden = P.weapon !== 'arco';
+    if (!ammoB.hidden) ammoB.innerHTML = `${{ flechas: 'Flecha', flechasFuego: 'Fuego', flechasVeneno: 'Veneno' }[P.ammo]}<br>${P.inv[P.ammo] || 0}`;
+    ammoB.dataset.k = P.ammo;
+    const water = (P.items.cantimplora ? P.water : 0) + (P.inv.botellaAgua || 0), drinkB = $('#btnDrink');
+    drinkB.hidden = !P.items.cantimplora && !P.inv.botellaAgua && !P.inv.botella;
+    drinkB.textContent = `Beber ${water}`; drinkB.classList.toggle('dim', !water);
     // jefe
     const b = G.boss, bb = $('#bossbar');
     if (b && b.active && !b.dead) { bb.hidden = false; $('#bossI').style.width = (b.hp / b.maxHp * 100) + '%'; $('#bossPhase').textContent = `Fase ${b.phase}`; } else bb.hidden = true;

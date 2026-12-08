@@ -7,6 +7,7 @@ Cinco territorios, cada uno con fauna, jefe y moneda propia: Desierto (Momia gig
 
 ## Estado
 - Capítulo 1 (Jungla) completo: combate (golpe rápido/cargado, rodar, fijar, arco), monos/panteras/tigres, Gorila con 3 fases, hambre/sed/temperatura/lluvia, 11 recetas, campamento (hoguera, refugio, mesa, empalizada), mercado con jade.
+- Añadido después: salto (J) y ataque en caída con onda (esquiva las ondas del Gorila), botón Beber (G), flechas de fuego/veneno (Z cambia munición; quemado/envenenado por tiempo), botellas (agua del río o veneno de plantas venenosas), mejora de armas (nv2 en la mesa con materiales, nv3 en el mercado por 20 jade; bandas visibles), armaduras (piel/cuero/hueso: menos daño, más energía al rodar/saltar, visibles), dormir en el refugio desde las 18:00 (vida y energía llenas, cura veneno/sangrado, gasta algo de comida y agua).
 - Siguiente: ajustar según pruebas del autor en iPad; luego replicar el patrón en los otros biomas y las vías.
 
 ## Código

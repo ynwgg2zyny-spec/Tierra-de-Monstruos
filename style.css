@@ -42,7 +42,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass);outline-
 .clock{font-size:11.5px;font-weight:600;background:rgba(16,21,26,.78);border-radius:8px;padding:2px 8px;font-variant-numeric:tabular-nums}
 .objective{font-size:11.5px;background:rgba(16,21,26,.78);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:4px 8px;text-align:right;line-height:1.3;max-width:150px}
 .objective b{color:var(--brass)}
-@media (max-width:520px){.hud-tl{width:140px}.bar{grid-template-columns:40px 1fr 22px}.tools{left:calc(var(--sl) + 158px)}.tool{width:52px}#mini{width:84px;height:84px}.objective{max-width:118px}}
+@media (max-width:520px){.hud-tl{width:140px}.bar{grid-template-columns:40px 1fr 22px}.tools{left:calc(var(--sl) + 176px)}.tool{width:52px}#mini{width:84px;height:84px}.objective{max-width:118px}}
 
 #bossbar{position:absolute;left:50%;transform:translateX(-50%);top:calc(var(--st) + 12px);width:min(46vw,380px);background:rgba(16,21,26,.85);border:1px solid rgba(212,87,59,.6);border-radius:10px;padding:5px 10px 7px}
 .bb-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px}
@@ -71,6 +71,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass);outline-
 .cbtn.small{width:46px;height:46px;font-size:9.5px;border-color:#8a96a0}
 #btnLock{right:154px;bottom:72px}
 #btnWeapon{right:76px;bottom:140px}
+#btnJump{width:56px;height:56px;right:168px;bottom:2px;border-color:#d9c27a;font-size:9.5px}
+#btnAmmo{right:128px;bottom:140px;font-size:8.5px}
+#btnAmmo[data-k="flechasFuego"]{border-color:#ff8a2a}#btnAmmo[data-k="flechasVeneno"]{border-color:#6ad04a}
+.tool.dim{opacity:.45}
+#fade{position:fixed;inset:0;background:#05070a;opacity:0;pointer-events:none;z-index:40}
+#fade.go{animation:fadeSleep 2.4s ease}
+@keyframes fadeSleep{0%{opacity:0}30%{opacity:1}65%{opacity:1}100%{opacity:0}}
 
 #floats{position:fixed;inset:0;pointer-events:none;z-index:4;overflow:hidden}
 .ft{position:absolute;left:0;top:0;font-weight:700;font-size:15px;color:#fff;text-shadow:0 2px 0 #000,0 0 4px #000;white-space:nowrap;will-change:transform}

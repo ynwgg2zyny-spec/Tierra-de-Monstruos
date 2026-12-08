@@ -37,6 +37,7 @@
   <div class="tools">
     <button class="tool" data-btn="bag">Mochila</button>
     <button class="tool" data-btn="eat">Comer</button>
+    <button class="tool" id="btnDrink" data-btn="drink" hidden>Beber</button>
     <button class="tool" data-btn="cam">Vista</button>
     <button class="tool" data-btn="menu">Pausa</button>
   </div>
@@ -54,9 +55,12 @@
     <button class="cbtn" id="btnSkill" data-btn="skill">Habilidad</button>
     <button class="cbtn small" id="btnLock" data-btn="lock">Fijar</button>
     <button class="cbtn small" id="btnWeapon" data-btn="weapon">Arma</button>
+    <button class="cbtn" id="btnJump" data-btn="jump">Saltar</button>
+    <button class="cbtn small" id="btnAmmo" data-btn="ammo" hidden>Flecha</button>
   </div>
 </div>
 
+<div id="fade"></div>
 <div id="bossIntro" hidden><small>Guardián de la Jungla</small><b>Gorila gigante</b></div>
 <div id="toasts" aria-live="polite"></div>
 <div id="sheetWrap" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
@@ -85,11 +89,12 @@
       <summary>Cómo se juega</summary>
       <ul>
         <li><b>Moverse:</b> joystick en la mitad izquierda de la pantalla. <b>Cámara:</b> arrastra en la mitad derecha.</li>
-        <li><b>Combate:</b> toca Atacar para un golpe rápido; mantén para cargar un golpe fuerte que interrumpe a las fieras. <b>Rodar</b> te hace invulnerable un instante.</li>
+        <li><b>Combate:</b> toca Atacar para un golpe rápido; mantén para cargar un golpe fuerte que interrumpe a las fieras. <b>Rodar</b> te hace invulnerable un instante. <b>Saltar</b> esquiva las ondas expansivas; si atacas en el aire caes golpeando a todos a tu alrededor.</li>
         <li><b>Avisos rojos en el suelo:</b> indican dónde va a golpear un enemigo. ¡Sal de ahí o rueda!</li>
         <li><b>Supervivencia:</b> vigila comida, sed y temperatura. La lluvia te empapa y enfría; la hoguera te seca y cura.</li>
-        <li><b>Fabricar:</b> hacha, pico, armas, vendas, antídotos, cantimplora, antorcha… desde la Mochila.</li>
-        <li><b>Campamento nómada:</b> hoguera, refugio, mesa de trabajo y empalizada. Puedes trasladarlo cuando quieras.</li>
+        <li><b>Fabricar:</b> hacha, pico, armas, vendas, antídotos, cantimplora, botellas, flechas de fuego, armaduras… desde la Mochila. Las botellas se llenan de agua en el río o de veneno con las plantas venenosas, para envenenar flechas.</li>
+        <li><b>Mejorar armas:</b> nivel 2 en la mesa del campamento con materiales; nivel 3 en el mercado con jade.</li>
+        <li><b>Campamento nómada:</b> hoguera, refugio, mesa de trabajo y empalizada. Puedes trasladarlo cuando quieras. Con refugio puedes descansar desde el atardecer hasta el amanecer.</li>
         <li><b>Fauna:</b> los monos roban fruta, las panteras acechan de noche (la antorcha las aleja) y los tigres defienden su territorio.</li>
       </ul>
     </details>

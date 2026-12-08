@@ -3,7 +3,7 @@ import { G, isNight } from './state.js';
 import { CREATURES, STATION_POS, ARENA_POS } from './data.js';
 import { buildCat, buildMonkey, animCreature, flash } from './models.js';
 import { heightAt, collide, isWater } from './world.js';
-import { hurtPlayer, floatText, telegraph, removeTele } from './combat.js';
+import { hurtPlayer, floatText, telegraph, removeTele, dotTick } from './combat.js';
 import { toast } from './ui.js';
 import { mulberry32, angDiff, irnd, rnd } from './noise.js';
 
@@ -26,6 +26,7 @@ class Creature {
     const dx = this.x - from.x, dz = this.z - from.z, d = Math.hypot(dx, dz) || 1, kb = opts.heavy ? 7 : 3.5;
     this.kx = dx / d * kb; this.kz = dz / d * kb;
     if (opts.bleed) this.bleed = 5;
+    if (opts.burn && !this.summoned) { this.state = 'flee'; this.t = 2.5; this.aggro = true; } // el fuego asusta a las fieras
     if (this.def.beh === 'thief') { this.state = 'flee'; this.t = 6; }
     else if (this.state === 'wander' || this.state === 'stalk' || this.state === 'home') { this.state = 'chase'; }
     if (opts.heavy && this.state === 'wind') { this.state = 'recover'; this.t = 0.8; removeTele(this.tele); } // el golpe cargado interrumpe
@@ -49,6 +50,7 @@ class Creature {
     }
     this.flashT -= dt; this.t -= dt;
     if (this.bleed > 0) { this.bleed -= dt; this.hp -= 3 * dt; if (this.hp <= 0) return this.die(); }
+    const dot = dotTick(this, dt); if (dot) { this.hp -= dot; if (this.hp <= 0) return this.die(); }
     const dx = P.x - this.x, dz = P.z - this.z, d = Math.hypot(dx, dz), toP = Math.atan2(dx, dz);
     const night = isNight();
     let tx = null, tz = null, spd = 0, pose = null;

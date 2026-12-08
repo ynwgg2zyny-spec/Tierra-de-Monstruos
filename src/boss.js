@@ -3,7 +3,7 @@ import { G } from './state.js';
 import { ARENA_POS, BOSS } from './data.js';
 import { buildGorilla, flash } from './models.js';
 import { heightAt, collide, nearby, destroyObject } from './world.js';
-import { hurtPlayer, telegraph, removeTele, shockwave, spawnRock, burst, floatText } from './combat.js';
+import { hurtPlayer, telegraph, removeTele, shockwave, spawnRock, burst, floatText, dotTick } from './combat.js';
 import { summonMonkeys } from './creatures.js';
 import { toast, bossIntro } from './ui.js';
 import { save } from './save.js';
@@ -20,7 +20,7 @@ class Boss {
   }
   reset() {
     removeTele(this.tele);
-    Object.assign(this, { x: ARENA_POS.x, z: ARENA_POS.z, yaw: 0, hp: this.maxHp, active: false, phase: 1, state: 'sleep', t: 0, cd: 1.5, summonCd: 6, walk: 0, flashT: 0, jumpY: 0, combo: 0, inv: false });
+    Object.assign(this, { x: ARENA_POS.x, z: ARENA_POS.z, yaw: 0, hp: this.maxHp, active: false, phase: 1, state: 'sleep', t: 0, cd: 1.5, summonCd: 6, walk: 0, flashT: 0, jumpY: 0, combo: 0, inv: false, burn: 0, poison: 0 });
     this.y = heightAt(this.x, this.z);
   }
   setDefeated() { flash(this.model, 0); this.dead = true; this.active = false; this.model.group.position.set(this.x, this.y - 0.6, this.z); this.model.group.rotation.z = Math.PI / 2; }
@@ -67,6 +67,12 @@ class Boss {
     }
     if (dHome > 36) { this.reset(); toast('El Gorila vuelve a sus ruinas y recupera fuerzas.'); return; }
     this.t -= dt; this.flashT -= dt; this.cd -= dt; this.summonCd -= dt;
+    const dot = dotTick(this, dt) * (this.inv ? 0 : 1); // fuego y veneno (menos efecto en el jefe)
+    if (dot) {
+      this.hp -= dot * 0.7; if (this.hp <= 0) return this.die();
+      if (this.phase === 1 && this.hp < this.maxHp * 0.66) this.toPhase(2);
+      else if (this.phase === 2 && this.hp < this.maxHp * 0.33) this.toPhase(3);
+    }
     const fury = this.phase === 3 ? 1.35 : 1, spd = 4.2 * fury;
     let move = 0;
     switch (this.state) {

@@ -136,9 +136,13 @@ export function buildHumanoid({ skin, outfit, hat, pants = '#3a3027', hair = '#1
   };
 }
 
-export function buildWeapon(id) {
+// Bandas que muestran el nivel de mejora del arma: [altura, ancho] por arma
+const BAND = { garrote: [0.62, 0.12], lanza: [1.45, 0.1], hacha: [0.5, 0.09], pala: [0.95, 0.09], machete: [0.22, 0.1], arco: [0.1, 0.09] };
+export function buildWeapon(id, lvl = 1) {
   const g = new THREE.Group();
-  const wood = mat('#8a5a2b'), dark = mat('#2a2233', { emissive: 0x2a1a44, emissiveIntensity: 0.3 }), stone = mat('#8d8d86');
+  const glow = lvl >= 3 ? { emissive: 0x2fbf6a, emissiveIntensity: 0.45 } : {};
+  const metal = mat(lvl >= 3 ? '#9fd8b4' : '#7d868c', glow);
+  const wood = mat('#8a5a2b'), dark = mat('#2a2233', lvl >= 3 ? glow : { emissive: 0x2a1a44, emissiveIntensity: 0.3 }), stone = mat(lvl >= 3 ? '#9fd8b4' : lvl >= 2 ? '#a9aaa4' : '#8d8d86', glow);
   if (id === 'garrote') { g.add(box(0.08, 0.9, 0.08, wood, 0, 0.35, 0)); g.add(box(0.18, 0.3, 0.18, mat('#6a4524'), 0, 0.8, 0)); }
   else if (id === 'lanza') { g.add(box(0.06, 1.8, 0.06, wood, 0, 0.6, 0)); const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.3, 4), stone); tip.position.y = 1.62; g.add(tip); }
   else if (id === 'hacha') {
@@ -149,8 +153,8 @@ export function buildWeapon(id) {
   else if (id === 'pala') {
     g.add(box(0.05, 1.15, 0.05, wood, 0, 0.45, 0));
     g.add(box(0.2, 0.05, 0.05, wood, 0, -0.12, 0));
-    g.add(box(0.24, 0.3, 0.035, mat('#7d868c'), 0, 1.14, 0));
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.12, 4), mat('#7d868c')); tip.rotation.y = Math.PI / 4; tip.scale.z = 0.2; tip.rotation.x = Math.PI; tip.position.y = 1.34; g.add(tip);
+    g.add(box(0.24, 0.3, 0.035, metal, 0, 1.14, 0));
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.12, 4), metal); tip.rotation.y = Math.PI / 4; tip.scale.z = 0.2; tip.rotation.x = Math.PI; tip.position.y = 1.34; g.add(tip);
   }
   else if (id === 'machete') { g.add(box(0.06, 0.22, 0.08, wood, 0, 0.05, 0)); g.add(box(0.03, 0.75, 0.14, dark, 0, 0.55, 0.02)); }
   else if (id === 'arco') {
@@ -158,16 +162,21 @@ export function buildWeapon(id) {
     c.rotation.z = Math.PI / 2 + Math.PI * 0.05; c.position.y = 0.1; g.add(c);
     g.add(box(0.01, 1.05, 0.01, mat('#e9e2d0'), -0.0, 0.1, 0));
   }
+  if (lvl >= 2 && BAND[id]) { // nivel 2: banda de bronce · nivel 3: bandas de jade brillante
+    const [y, w] = BAND[id], bm = mat(lvl >= 3 ? '#4fbf7a' : '#c08a3e', glow);
+    if (id === 'arco') g.add(box(w, 0.16, w, bm, 0, y, 0));
+    else { g.add(box(w, 0.06, w, bm, 0, y, 0)); if (lvl >= 3) g.add(box(w, 0.06, w, bm, 0, y - 0.12, 0)); }
+  }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   addOutline(g, OUTLINE.hero);
   g.rotation.x = Math.PI / 2; // apunta hacia delante desde la mano
   return g;
 }
 
-export function setWeapon(model, id) {
+export function setWeapon(model, id, lvl = 1) {
   if (model.weapon) { model.weapon.parent.remove(model.weapon); model.weapon = null; }
   if (id && id !== 'punos') {
-    model.weapon = buildWeapon(id);
+    model.weapon = buildWeapon(id, lvl);
     if (id === 'arco') { model.weapon.rotation.set(0, 0, 0); model.handL.add(model.weapon); model.weapon.userData.left = true; }
     else {
       // armas largas: sujetas de pie, como un bastón
@@ -178,12 +187,36 @@ export function setWeapon(model, id) {
   }
 }
 
+// Armadura visible sobre el personaje
+export function setArmor(model, id) {
+  if (model.armor) { for (const p of model.armor) p.parent.remove(p); model.armor = null; }
+  if (model.armorMats) { model.mats = model.mats.filter(m => !model.armorMats.includes(m)); model.armorMats = null; }
+  if (!id) return;
+  const parts = [], add = (parent, me, x, y, z) => { me.position.set(x, y, z); me.castShadow = true; parent.add(me); parts.push(me); return me; };
+  const main = mat({ piel: '#8a5a35', cuero: '#6b4226', hueso: '#e8e0cc' }[id]);
+  const trim = mat(id === 'hueso' ? '#b8ad94' : id === 'cuero' ? '#a87444' : '#5e3b22');
+  // peto
+  add(model.spine, new THREE.Mesh(torsoGeo(0.315, 0.225, id === 'piel' ? 0.34 : 0.42, 0.66), main), 0, id === 'piel' ? 0.38 : 0.34, 0);
+  if (id === 'cuero') { const wood = mat('#a06c3a'); for (const x of [-0.1, 0.1]) add(model.spine, new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.2, 0.04), wood), x, 0.4, 0.16); }
+  if (id === 'hueso') for (const y of [0.26, 0.36, 0.46]) add(model.spine, new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.035, 0.04), trim), 0, y, 0.165);
+  // hombreras
+  for (const sh of [model.armL, model.armR]) {
+    const side = sh === model.armR ? 1 : -1;
+    add(sh, new THREE.Mesh(new THREE.SphereGeometry(id === 'piel' ? 0.1 : 0.12, 7, 5, 0, Math.PI * 2, 0, 1.7), id === 'cuero' ? trim : main), 0, 0.02, 0);
+    if (id === 'hueso') { const sp = add(sh, new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.16, 5), trim), side * 0.05, 0.14, 0); sp.rotation.z = -side * 0.5; }
+  }
+  // faldón (media y pesada)
+  if (id !== 'piel') for (const x of [-0.12, 0, 0.12]) add(model.body, new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.18, 0.03), trim), x, -0.08, 0.16);
+  for (const p of parts) addOutline(p, OUTLINE.hero);
+  model.armor = parts; model.armorMats = [main, trim]; model.mats.push(main, trim);
+}
+
 // a: fase de paso, sp: 0..1 velocidad, atk: 0..1 progreso de golpe (o -1), heavy: bool, roll: 0..1
 const easeIn = x => x * x, easeOut = x => 1 - (1 - x) * (1 - x) * (1 - x);
 function spring(sw, k, target, dt, stiff = 60, damp = 7) {
   sw[k + 'V'] += ((target - sw[k]) * stiff - sw[k + 'V'] * damp) * dt; sw[k] += sw[k + 'V'] * dt;
 }
-export function animHumanoid(m, a, sp, atk, heavy, roll) {
+export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   const now = performance.now() / 1000, dt = Math.min(0.05, now - (m._last || now)); m._last = now;
   const run = Math.min(1, sp), s = Math.sin(a), c = Math.cos(a), idle = 1 - run, br = Math.sin(now * 2.1);
   // --- carrera / reposo ---
@@ -220,6 +253,11 @@ export function animHumanoid(m, a, sp, atk, heavy, roll) {
       bodyY -= (heavy ? 0.12 : 0.05) * st;
     }
     headY = -spY * 0.6; headX = -spX * 0.5;
+  }
+  // --- en el aire (salto) ---
+  if (air) {
+    legL = -0.75; legR = 0.3; knL = 1.3; knR = 0.7; anL = anR = 0.2; bodyRY = 0; spX = 0.12;
+    if (atk < 0) { aLX = -0.6; aRX = -0.45; aLZ = -0.55; aRZ = 0.55; eL = eR = -0.7; spY = 0; headY = 0; }
   }
   // --- voltereta ---
   if (roll > 0) {

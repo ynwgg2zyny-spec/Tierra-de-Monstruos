@@ -2,12 +2,12 @@
 import * as THREE from 'three';
 import { G, isNight } from './state.js';
 import { input, took, keyLook } from './input.js';
-import { CLASSES, WEAPONS, STATION_POS, WORLD } from './data.js';
-import { buildHumanoid, setWeapon, animHumanoid, flash } from './models.js';
+import { CLASSES, WEAPONS, STATION_POS, WORLD, ARMORS, WEAPON_LVL, RES } from './data.js';
+import { buildHumanoid, setWeapon, setArmor, animHumanoid, flash } from './models.js';
 import { heightAt, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName } from './world.js';
-import { enemies, damageEnemy, spawnArrow, burst, floatText } from './combat.js';
+import { enemies, damageEnemy, spawnArrow, burst, floatText, shockwaveFx } from './combat.js';
 import { toast, openStation, openCamp, openBag } from './ui.js';
-import { drink, eatBest } from './survival.js';
+import { drink, eatBest, drinkAny } from './survival.js';
 import { clamp, angDiff, rnd } from './noise.js';
 
 export const cam = { yaw: 0, pitch: 0.42, dist: 7, fpPitch: 0 };
@@ -19,15 +19,22 @@ export function newPlayer(look, pos) {
   return {
     x: pos.x, z: pos.z, y: 0, yaw: 0, name: look.name, cls: look.cls, skin: look.skin, outfit: look.outfit,
     hp: cl.hp, maxHp: cl.hp, stamina: 100, hunger: 85, thirst: 80, temp: 50, wet: 0,
-    inv: { madera: 0, piedra: 0, liana: 0, fibra: 0, hierba: 0, obsidiana: 0, fruta: 3, carne: 0, asada: 1, piel: 0, venda: 1, antidoto: 0, botiquin: 0, flechas: look.cls === 'cazador' ? 20 : 0, colmillo: 0 },
+    inv: { madera: 0, piedra: 0, liana: 0, fibra: 0, hierba: 0, obsidiana: 0, fruta: 3, carne: 0, asada: 1, piel: 0, venda: 1, antidoto: 0, botiquin: 0, flechas: look.cls === 'cazador' ? 20 : 0, colmillo: 0, ...NEW_INV },
     classWpn: true, jade: 5, weapons: ['punos', cl.weapon], weapon: cl.weapon, tools: look.cls === 'explorador' ? { hacha: true } : {}, items: {}, water: 0,
     status: { veneno: 0, sangrado: 0 },
+    wlvl: {}, armors: [], armor: null, ammo: 'flechas',
   };
 }
+const NEW_INV = { botella: 0, botellaAgua: 0, botellaVeneno: 0, flechasFuego: 0, flechasVeneno: 0 };
+export const AMMO = ['flechas', 'flechasFuego', 'flechasVeneno'];
+export const weaponLvl = id => (G.P.wlvl && G.P.wlvl[id]) || 1;
+export const weaponDmg = id => WEAPONS[id].dmg * (id === 'punos' ? 1 : WEAPON_LVL[weaponLvl(id)]);
+const armorSt = () => (G.P.armor ? ARMORS[G.P.armor].st : 1); // energía extra al rodar y saltar con armadura
 
 // Parte "viva" (no se guarda): modelo, timers de combate...
 export const R = { model: null, iframes: 0, roll: 0, rollX: 0, rollZ: 0, atk: null, charge: 0, cd: 0, lock: null, walk: 0, stDelay: 0,
-  harvCd: 0, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, hurtT: 0, ctx: null, moveX: 0, moveZ: 0, speed: 0 };
+  harvCd: 0, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, hurtT: 0, ctx: null, moveX: 0, moveZ: 0, speed: 0,
+  air: false, vy: 0, plunge: false };
 
 export function spawnPlayerModel() {
   const P = G.P;
@@ -40,10 +47,13 @@ export function spawnPlayerModel() {
     if (cw === 'hacha') P.tools.hacha = true;
     if (cw === 'arco') P.inv.flechas = Math.max(P.inv.flechas, 20);
   }
+  // partidas antiguas: objetos nuevos (botellas, flechas especiales, mejoras, armaduras)
+  for (const k in NEW_INV) if (typeof P.inv[k] !== 'number') P.inv[k] = 0;
+  if (!P.wlvl) P.wlvl = {}; if (!P.armors) P.armors = []; if (P.armor === undefined) P.armor = null; if (!P.ammo) P.ammo = 'flechas';
   R.model = buildHumanoid({ skin: P.skin, outfit: P.outfit, hat: CLASSES[P.cls].hat });
-  G.scene.add(R.model.group); setWeapon(R.model, P.weapon);
+  G.scene.add(R.model.group); setWeapon(R.model, P.weapon, weaponLvl(P.weapon)); setArmor(R.model, P.armor);
   if (!torch) { torch = new THREE.PointLight(0xffa040, 0, 16, 1.6); G.scene.add(torch); }
-  Object.assign(R, { iframes: 0, roll: 0, atk: null, charge: 0, cd: 0, lock: null, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false });
+  Object.assign(R, { iframes: 0, roll: 0, atk: null, charge: 0, cd: 0, lock: null, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, air: false, vy: 0, plunge: false });
   cam.yaw = Math.PI; // mira hacia +z al empezar
 }
 
@@ -89,7 +99,17 @@ export function updatePlayer(dt) {
     R.roll -= dt; P.x += R.rollX * 12 * dt; P.z += R.rollZ * 12 * dt;
   } else { P.x += mx * spd * dt; P.z += mz * spd * dt; }
   collide(P, 0.4);
-  P.y = heightAt(P.x, P.z);
+  // salto y gravedad
+  const ground = heightAt(P.x, P.z);
+  if (took('jump') && !R.air && R.roll <= 0 && deep < 0.7) {
+    const cost = Math.round(8 * armorSt());
+    if (P.stamina >= cost) { P.stamina -= cost; R.stDelay = 0.5; R.air = true; R.vy = 7.6; R.atk = null; R.charge = 0; }
+    else floatText(P, 'Sin energía', 'bad');
+  }
+  if (R.air) {
+    R.vy -= (R.plunge ? 60 : 22) * dt; P.y += R.vy * dt;
+    if (P.y <= ground) { P.y = ground; R.air = false; R.vy = 0; if (R.plunge) landPlunge(); }
+  } else P.y = ground;
   R.speed = R.roll > 0 ? 1 : Math.min(1, ml);
   if (ml > 0.05) R.walk += dt * spd * 1.6;
 
@@ -99,8 +119,8 @@ export function updatePlayer(dt) {
   else if (ml > 0.1 && !R.atk) P.yaw += angDiff(P.yaw, Math.atan2(mx, mz)) * Math.min(1, dt * 14);
 
   // esquiva
-  if (took('dodge') && R.roll <= 0) {
-    const cost = P.cls === 'explorador' ? 10 : 16;
+  if (took('dodge') && R.roll <= 0 && !R.air) {
+    const cost = Math.round((P.cls === 'explorador' ? 10 : 16) * armorSt());
     if (P.stamina >= cost) {
       P.stamina -= cost; R.stDelay = 0.7; R.roll = 0.42; R.iframes = 0.34; R.atk = null; R.charge = 0;
       if (ml > 0.1) { R.rollX = mx / ml; R.rollZ = mz / ml; } else { R.rollX = -Math.sin(P.yaw); R.rollZ = -Math.cos(P.yaw); }
@@ -109,7 +129,7 @@ export function updatePlayer(dt) {
   }
 
   // ataque: mantener = cargar, soltar = golpear
-  if (input.atk && R.roll <= 0) R.charge += dt;
+  if (input.atk && R.roll <= 0 && !R.air) R.charge += dt;
   if (took('atkUp')) { startAttack(); R.charge = 0; }
   if (R.atk) updateAttack(dt);
 
@@ -121,12 +141,14 @@ export function updatePlayer(dt) {
   if (took('cam')) { G.camMode = G.camMode === 'third' ? 'first' : 'third'; toast(G.camMode === 'first' ? 'Vista en 1ª persona' : 'Vista en 3ª persona'); }
   if (took('bag')) openBag();
   if (took('eat')) eatBest();
+  if (took('drink')) drinkAny();
+  if (took('ammo')) cycleAmmo();
 
   // modelo
   m.group.position.set(P.x, P.y, P.z); m.group.rotation.y = P.yaw;
   m.group.visible = G.camMode === 'third';
-  const atkP = R.atk ? R.atk.t / R.atk.dur : (input.atk && R.charge > 0.1 ? 0.35 : -1);
-  animHumanoid(m, R.walk, R.speed, atkP, R.atk ? R.atk.heavy : R.charge > 0.45, R.roll > 0 ? 1 - R.roll / 0.42 : 0);
+  const atkP = R.plunge ? 0.38 : R.atk ? R.atk.t / R.atk.dur : (input.atk && R.charge > 0.1 ? 0.35 : -1);
+  animHumanoid(m, R.walk, R.air ? 0 : R.speed, atkP, R.plunge || (R.atk ? R.atk.heavy : R.charge > 0.45), R.roll > 0 ? 1 - R.roll / 0.42 : 0, R.air ? 1 : 0);
   flash(m, R.hurtT > 0 ? R.hurtT * 3 : (R.charge > 0.45 ? 0.25 + Math.sin(performance.now() / 60) * 0.15 : 0), R.charge > 0.45 && R.hurtT <= 0 ? 0xffc040 : 0xff3b2a);
   // antorcha
   const tOn = P.items.antorcha && (isNight() || G.weather.rain > 0.5);
@@ -156,7 +178,14 @@ function updateCamera(dt) {
 /* ---------------- Combate del jugador ---------------- */
 function startAttack() {
   const P = G.P, w = WEAPONS[P.weapon];
-  if (R.cd > 0 || R.roll > 0 || R.atk) return;
+  if (R.cd > 0 || R.roll > 0 || R.atk || R.plunge) return;
+  // ataque en salto: caes golpeando el suelo (no con el arco)
+  if (R.air && !w.ranged) {
+    if (P.stamina < 12) { floatText(P, 'Sin energía', 'bad'); return; }
+    P.stamina -= 12; R.stDelay = 0.6; R.plunge = true; R.vy = Math.min(R.vy, 2);
+    const tgt = R.lock || aimTarget(5); if (tgt) P.yaw = Math.atan2(tgt.x - P.x, tgt.z - P.z);
+    return;
+  }
   const heavy = R.charge > 0.45 && P.stamina >= 18;
   const cost = heavy ? 18 : 6;
   if (P.stamina < cost) { floatText(P, 'Sin energía', 'bad'); return; }
@@ -165,17 +194,34 @@ function startAttack() {
   const tgt = R.lock || aimTarget(w.ranged ? 26 : w.reach + 3);
   if (tgt && G.camMode === 'third') P.yaw = Math.atan2(tgt.x - P.x, tgt.z - P.z);
   if (w.ranged) {
-    if (P.inv.flechas <= 0) { toast('No te quedan flechas. Fabrícalas en la Mochila.', 'bad'); return; }
-    P.inv.flechas--;
+    if (!(P.inv[P.ammo] > 0)) { // sin esa munición: usar otra que quede
+      const other = AMMO.find(k => P.inv[k] > 0);
+      if (!other) { toast('No te quedan flechas. Fabrícalas en la Mochila.', 'bad'); return; }
+      P.ammo = other; toast(`Cambias a ${RES[other].toLowerCase()}.`);
+    }
+    const ammo = P.ammo; P.inv[ammo]--;
     const pw = clamp(0.6 + R.charge, 0.6, 1.6);
     let dx = Math.sin(P.yaw), dz = Math.cos(P.yaw), dy = 0.03;
     if (G.camMode === 'first') { const cp = Math.cos(cam.fpPitch); dx *= cp; dz *= cp; dy = Math.sin(cam.fpPitch) + 0.04; }
     else if (tgt) { const d = Math.hypot(tgt.x - P.x, tgt.z - P.z); dy = ((tgt.y || 0) + 1 - (P.y + 1.5)) / Math.max(d, 1) + d * 0.004; }
-    spawnArrow({ x: P.x + dx * 0.6, y: P.y + 1.5, z: P.z + dz * 0.6 }, { x: dx, y: dy, z: dz }, w.dmg * C().dmg * pw * consumePower(), 34 * pw);
+    spawnArrow({ x: P.x + dx * 0.6, y: P.y + 1.5, z: P.z + dz * 0.6 }, { x: dx, y: dy, z: dz }, weaponDmg('arco') * C().dmg * pw * consumePower() * (ammo === 'flechasFuego' ? 1.2 : 1), 34 * pw, ammo === 'flechasFuego' ? 'fire' : ammo === 'flechasVeneno' ? 'poison' : null);
     R.atk = { t: 0, dur: 0.3, heavy: false, hit: true }; R.cd = w.cd; return;
   }
   R.atk = { t: 0, dur: heavy ? 0.5 : 0.3, heavy, hit: false };
   R.cd = w.cd + (heavy ? 0.15 : 0);
+}
+// Aterrizaje del ataque en salto: golpe en área alrededor
+function landPlunge() {
+  const P = G.P, w = WEAPONS[P.weapon];
+  R.plunge = false; R.atk = { t: 0.18, dur: 0.45, heavy: true, hit: true }; R.cd = 0.5;
+  const rad = 2.4 + w.reach * 0.25, dmg = weaponDmg(P.weapon) * C().dmg * 1.8 * consumePower();
+  let any = false;
+  for (const e of enemies()) {
+    const d = Math.hypot(e.x - P.x, e.z - P.z) - e.r;
+    if (d < rad) { damageEnemy(e, dmg * rnd(0.9, 1.1), P, { heavy: true, bleed: w.bleed }); any = true; }
+  }
+  shockwaveFx(P.x, P.z, rad); burst({ x: P.x, y: P.y + 0.3, z: P.z }, '#8a7a5a', 10);
+  G.shake = Math.max(G.shake, 0.45); if (any) G.hitstop = 0.1;
 }
 function consumePower() { if (R.powerHit) { R.powerHit = false; return 3; } return 1; }
 function aimTarget(range) {
@@ -197,7 +243,7 @@ function updateAttack(dt) {
       const d = Math.hypot(e.x - P.x, e.z - P.z) - e.r;
       if (d > reach) continue;
       if (Math.abs(angDiff(P.yaw, Math.atan2(e.x - P.x, e.z - P.z))) > arc && d > 0.4) continue;
-      damageEnemy(e, w.dmg * mult * rnd(0.9, 1.1), P, { heavy: a.heavy, bleed: w.bleed }); any = true;
+      damageEnemy(e, weaponDmg(P.weapon) * mult * rnd(0.9, 1.1), P, { heavy: a.heavy, bleed: w.bleed }); any = true;
     }
     if (any) { G.hitstop = a.heavy ? 0.09 : 0.045; G.shake = Math.max(G.shake, a.heavy ? 0.35 : 0.15); }
   }
@@ -227,7 +273,11 @@ function doAction() {
   const c = R.ctx, P = G.P; if (!c || !c.type) return;
   if (c.type === 'station') { input.act = false; G.stats.visited = true; openStation(); return; }
   if (c.type === 'camp') { input.act = false; openCamp(); return; }
-  if (c.type === 'water') { input.act = false; drink(); R.harvCd = 0.6; return; }
+  if (c.type === 'water') {
+    input.act = false; drink(); R.harvCd = 0.6;
+    if (P.inv.botella > 0) { const n = P.inv.botella; P.inv.botella = 0; P.inv.botellaAgua += n; toast(`Llenas ${n} botella${n > 1 ? 's' : ''} de agua.`, 'good'); }
+    return;
+  }
   R.harvCd = 0.38; P.yaw = Math.atan2(c.o.x - P.x, c.o.z - P.z);
   R.atk = { t: 0, dur: 0.3, heavy: false, hit: true };
   const res = hitObject(c.o, P.tools);
@@ -248,7 +298,8 @@ function doAction() {
   if (res.kind === 'venenosa') got[0][1] = 2 * dbl;
   for (const [k, v] of got) { P.inv[k] += v; G.stats.gathered += v; }
   floatText({ x: c.o.x, y: P.y + 1.5, z: c.o.z }, got.map(([k, v]) => `+${v} ${k}`).join('  '), 'good');
-  if (res.poison && !(P.cls === 'superviviente' && Math.random() < 0.5)) { P.status.veneno = Math.max(P.status.veneno, 12); toast('¡Te has envenenado con la planta! Usa un antídoto.', 'bad'); }
+  if (res.poison && P.inv.botella > 0) { P.inv.botella--; P.inv.botellaVeneno++; toast('Recoges la savia venenosa en una botella sin tocarla.', 'good'); }
+  else if (res.poison && !(P.cls === 'superviviente' && Math.random() < 0.5)) { P.status.veneno = Math.max(P.status.veneno, 12); toast('¡Te has envenenado con la planta! Usa un antídoto.', 'bad'); }
 }
 
 function useSkill() {
@@ -262,10 +313,19 @@ function useSkill() {
 }
 export function cycleWeapon() {
   const P = G.P, i = P.weapons.indexOf(P.weapon);
-  P.weapon = P.weapons[(i + 1) % P.weapons.length]; setWeapon(R.model, P.weapon);
-  toast(`Arma: ${WEAPONS[P.weapon].n}${P.weapon === 'arco' ? ` (${P.inv.flechas} flechas)` : ''}`);
+  P.weapon = P.weapons[(i + 1) % P.weapons.length]; setWeapon(R.model, P.weapon, weaponLvl(P.weapon));
+  const lv = weaponLvl(P.weapon) > 1 ? ` nv ${weaponLvl(P.weapon)}` : '';
+  toast(`Arma: ${WEAPONS[P.weapon].n}${lv}${P.weapon === 'arco' ? ` (${P.inv[P.ammo]} ${RES[P.ammo].toLowerCase()})` : ''}`);
 }
-export function equip(id) { G.P.weapon = id; setWeapon(R.model, id); }
+export function equip(id) { G.P.weapon = id; setWeapon(R.model, id, weaponLvl(id)); }
+export function refreshWeapon() { setWeapon(R.model, G.P.weapon, weaponLvl(G.P.weapon)); }
+export function equipArmor(id) { G.P.armor = id; setArmor(R.model, id); }
+export function cycleAmmo() {
+  const P = G.P, have = AMMO.filter(k => P.inv[k] > 0);
+  if (!have.length) { toast('No tienes flechas.', 'bad'); return; }
+  const i = have.indexOf(P.ammo); P.ammo = have[(i + 1) % have.length];
+  toast(`Munición: ${RES[P.ammo]} (${P.inv[P.ammo]})`);
+}
 
 export function playerHurtFx() { R.hurtT = 0.3; }
 
@@ -274,6 +334,6 @@ export function respawn() {
   const lost = Math.floor(P.jade * 0.3);
   P.x = at.x + 1.5; P.z = at.z + 1.5; P.hp = P.maxHp * 0.6; P.hunger = Math.max(P.hunger, 50); P.thirst = Math.max(P.thirst, 50);
   P.temp = 50; P.status.veneno = P.status.sangrado = 0; P.jade -= lost;
-  R.lock = null; R.atk = null; R.roll = 0;
+  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; P.y = heightAt(P.x, P.z);
   toast(`Has caído… Despiertas en ${G.camp ? 'tu campamento' : 'la estación'}${lost ? ` y has perdido ${lost} de jade` : ''}.`, 'bad', 5);
 }
