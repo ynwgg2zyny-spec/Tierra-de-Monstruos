@@ -2,10 +2,11 @@
 import * as THREE from 'three';
 import { G, isNight } from './state.js';
 import { input, took, keyLook } from './input.js';
-import { CLASSES, WEAPONS, STATION_POS, WORLD, ARMORS, WEAPON_LVL, RES } from './data.js';
+import { CLASSES, WEAPONS, STATION_POS, WORLD, ARMORS, WEAPON_LVL, RES, TROPHIES } from './data.js';
+import { biome, COINS, coinName } from './biomes.js';
 import { buildHumanoid, setWeapon, setArmor, animHumanoid, flash } from './models.js';
 import { heightAt, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName } from './world.js';
-import { enemies, damageEnemy, spawnArrow, burst, floatText, shockwaveFx } from './combat.js';
+import { enemies, damageEnemy, spawnArrow, burst, floatText, shockwaveFx, playerDied } from './combat.js';
 import { toast, openStation, openCamp, openBag } from './ui.js';
 import { drink, eatBest, drinkAny } from './survival.js';
 import { clamp, angDiff, rnd } from './noise.js';
@@ -20,12 +21,17 @@ export function newPlayer(look, pos) {
     x: pos.x, z: pos.z, y: 0, yaw: 0, name: look.name, cls: look.cls, skin: look.skin, outfit: look.outfit,
     hp: cl.hp, maxHp: cl.hp, stamina: 100, hunger: 85, thirst: 80, temp: 50, wet: 0,
     inv: { madera: 0, piedra: 0, liana: 0, fibra: 0, hierba: 0, obsidiana: 0, fruta: 3, carne: 0, asada: 1, piel: 0, venda: 1, antidoto: 0, botiquin: 0, flechas: look.cls === 'cazador' ? 20 : 0, colmillo: 0, ...NEW_INV },
-    classWpn: true, jade: 5, weapons: ['punos', cl.weapon], weapon: cl.weapon, tools: look.cls === 'explorador' ? { hacha: true } : {}, items: {}, water: 0,
+    classWpn: true, cur: { jade: 5, oro: 0, hielo: 0, perla: 0, gema: 0 }, weapons: ['punos', cl.weapon], weapon: cl.weapon, tools: look.cls === 'explorador' ? { hacha: true } : {}, items: {}, water: 0,
     status: { veneno: 0, sangrado: 0 },
     wlvl: {}, armors: [], armor: null, ammo: 'flechas',
   };
 }
-const NEW_INV = { botella: 0, botellaAgua: 0, botellaVeneno: 0, flechasFuego: 0, flechasVeneno: 0 };
+const NEW_INV = { botella: 0, botellaAgua: 0, botellaVeneno: 0, flechasFuego: 0, flechasVeneno: 0, vendaMomia: 0, pielYeti: 0, escama: 0, ala: 0 };
+// Monedas: cada territorio usa la suya (jade, oro, hielo, perlas, gemas)
+export const coinKey = () => biome().coin;
+export const money = (k = coinKey()) => (G.P.cur && G.P.cur[k]) || 0;
+export function addMoney(n, k = coinKey()) { G.P.cur[k] = Math.max(0, (G.P.cur[k] || 0) + n); }
+export const coinLabel = (k = coinKey()) => coinName(k);
 export const AMMO = ['flechas', 'flechasFuego', 'flechasVeneno'];
 export const weaponLvl = id => (G.P.wlvl && G.P.wlvl[id]) || 1;
 export const weaponDmg = id => WEAPONS[id].dmg * (id === 'punos' ? 1 : WEAPON_LVL[weaponLvl(id)]);
@@ -49,6 +55,8 @@ export function spawnPlayerModel() {
   }
   // partidas antiguas: objetos nuevos (botellas, flechas especiales, mejoras, armaduras)
   for (const k in NEW_INV) if (typeof P.inv[k] !== 'number') P.inv[k] = 0;
+  if (!P.cur) { P.cur = { jade: P.jade || 0, oro: 0, hielo: 0, perla: 0, gema: 0 }; delete P.jade; }
+  for (const k in COINS) if (typeof P.cur[k] !== 'number') P.cur[k] = 0;
   if (!P.wlvl) P.wlvl = {}; if (!P.armors) P.armors = []; if (P.armor === undefined) P.armor = null; if (!P.ammo) P.ammo = 'flechas';
   R.model = buildHumanoid({ skin: P.skin, outfit: P.outfit, hat: CLASSES[P.cls].hat });
   G.scene.add(R.model.group); setWeapon(R.model, P.weapon, weaponLvl(P.weapon)); setArmor(R.model, P.armor);
@@ -72,7 +80,12 @@ export function updatePlayer(dt) {
 
   // timers
   R.iframes -= dt; R.cd -= dt; R.harvCd -= dt; R.skillCd -= dt; R.sprintT -= dt; R.doubleT -= dt; R.hurtT -= dt; R.stDelay -= dt;
-  if (R.stDelay <= 0) P.stamina = Math.min(100, P.stamina + 24 * dt * (P.temp < 25 ? 0.5 : 1));
+  const swimDeep = waterDepth(P.x, P.z) > 1.1 && !R.air;
+  if (swimDeep && biome().hazard === 'agua' && !P.items.flotador) {
+    // Lagos: nadar en aguas profundas agota la energía; sin energía te ahogas
+    P.stamina = Math.max(0, P.stamina - 7 * dt); R.stDelay = 0.3;
+    if (P.stamina <= 0) { P.hp -= 8 * dt; R.drownT = (R.drownT || 0) - dt; if (R.drownT <= 0) { R.drownT = 3; floatText(P, '¡Te ahogas!', 'bad'); toast('¡Te estás ahogando! Sal del agua profunda o fabrica un flotador.', 'bad'); } if (P.hp <= 0) { playerDied(); return; } }
+  } else if (R.stDelay <= 0) P.stamina = Math.min(100, P.stamina + 24 * dt * (P.temp < 25 ? 0.5 : 1));
 
   // fijar objetivo
   if (took('lock')) {
@@ -151,8 +164,8 @@ export function updatePlayer(dt) {
   animHumanoid(m, R.walk, R.air ? 0 : R.speed, atkP, R.plunge || (R.atk ? R.atk.heavy : R.charge > 0.45), R.roll > 0 ? 1 - R.roll / 0.42 : 0, R.air ? 1 : 0);
   flash(m, R.hurtT > 0 ? R.hurtT * 3 : (R.charge > 0.45 ? 0.25 + Math.sin(performance.now() / 60) * 0.15 : 0), R.charge > 0.45 && R.hurtT <= 0 ? 0xffc040 : 0xff3b2a);
   // antorcha
-  const tOn = P.items.antorcha && (isNight() || G.weather.rain > 0.5);
-  torch.intensity = tOn ? 2.2 + Math.sin(performance.now() / 90) * 0.3 : 0;
+  const dark = !!biome().dark, tOn = P.items.antorcha && (isNight() || G.weather.rain > 0.5 || dark);
+  torch.intensity = tOn ? (dark ? 3.2 : 2.2) + Math.sin(performance.now() / 90) * 0.3 : 0; torch.distance = dark ? 22 : 16;
   torch.position.set(P.x + Math.sin(P.yaw) * 0.4, P.y + 2, P.z + Math.cos(P.yaw) * 0.4);
   updateCamera(dt);
 }
@@ -251,7 +264,10 @@ function updateAttack(dt) {
 }
 
 /* ---------------- Acciones ---------------- */
-const VERB = { arbol: 'Talar', gigante: 'Talar', banano: 'Coger fruta', helecho: 'Cortar', roca: 'Picar', obsidiana: 'Picar', venenosa: 'Arrancar' };
+const VERB = { arbol: 'Talar', gigante: 'Talar', banano: 'Coger fruta', helecho: 'Cortar', roca: 'Picar', obsidiana: 'Picar', venenosa: 'Arrancar',
+  palmera: 'Talar', cactus: 'Coger tuna', matorral: 'Cortar', pino: 'Talar', bayas: 'Coger bayas', hierbaAlta: 'Cortar', sauce: 'Talar', juncos: 'Cortar',
+  setaGigante: 'Talar', hongo: 'Coger setas', musgo: 'Cortar', cristal: 'Picar', estalagmita: 'Picar' };
+const TREES = ['arbol', 'gigante', 'palmera', 'pino', 'sauce', 'setaGigante'], PLANTS = ['helecho', 'matorral', 'hierbaAlta', 'juncos', 'musgo'];
 function context() {
   const P = G.P;
   if (merchant && Math.hypot(P.x - merchant.group.position.x, P.z - merchant.group.position.z) < 4.2) return { type: 'station', label: 'Mercado' };
@@ -281,9 +297,9 @@ function doAction() {
   R.harvCd = 0.38; P.yaw = Math.atan2(c.o.x - P.x, c.o.z - P.z);
   R.atk = { t: 0, dur: 0.3, heavy: false, hit: true };
   const res = hitObject(c.o, P.tools);
-  burst({ x: c.o.x, y: P.y + 1, z: c.o.z }, c.o.kind === 'roca' ? '#9a958c' : c.o.kind === 'obsidiana' ? '#5a3f80' : '#6b4a2e', 5);
+  burst({ x: c.o.x, y: P.y + 1, z: c.o.z }, c.o.kind === 'roca' || c.o.kind === 'estalagmita' ? '#9a958c' : c.o.kind === 'obsidiana' ? '#5a3f80' : c.o.kind === 'cristal' ? '#7ad8ff' : '#6b4a2e', 5);
   if (!res) return;
-  if (res.blocked) { toast('Necesitas un pico para extraer obsidiana.', 'bad'); input.act = false; return; }
+  if (res.blocked) { toast(`Necesitas un pico para extraer ${c.o.kind === 'cristal' ? 'cristal' : 'obsidiana'}.`, 'bad'); input.act = false; return; }
   if (res.partial) return;
   const cl = C(), dbl = R.doubleT > 0 ? 2 : 1;
   let n = 1 + cl.yield;
@@ -293,8 +309,9 @@ function doAction() {
   if (res.give === 'fibra') n += Math.random() < 0.5 ? 1 : 0;
   n *= dbl;
   const got = [[res.give, n]];
-  if ((res.kind === 'arbol' || res.kind === 'gigante') && Math.random() < 0.4) got.push(['liana', 1 * dbl]);
-  if (res.kind === 'helecho' && Math.random() < 0.35) got.push(['hierba', 1 * dbl]);
+  if (TREES.includes(res.kind) && Math.random() < 0.4) got.push(['liana', 1 * dbl]);
+  if (PLANTS.includes(res.kind) && Math.random() < 0.35) got.push(['hierba', 1 * dbl]);
+  if (res.kind === 'cactus') { P.thirst = Math.min(100, P.thirst + 8); }
   if (res.kind === 'venenosa') got[0][1] = 2 * dbl;
   for (const [k, v] of got) { P.inv[k] += v; G.stats.gathered += v; }
   floatText({ x: c.o.x, y: P.y + 1.5, z: c.o.z }, got.map(([k, v]) => `+${v} ${k}`).join('  '), 'good');
@@ -331,9 +348,9 @@ export function playerHurtFx() { R.hurtT = 0.3; }
 
 export function respawn() {
   const P = G.P, at = G.camp || { x: STATION_POS.x + 2, z: STATION_POS.z - 3 };
-  const lost = Math.floor(P.jade * 0.3);
+  const lost = Math.floor(money() * 0.3);
   P.x = at.x + 1.5; P.z = at.z + 1.5; P.hp = P.maxHp * 0.6; P.hunger = Math.max(P.hunger, 50); P.thirst = Math.max(P.thirst, 50);
-  P.temp = 50; P.status.veneno = P.status.sangrado = 0; P.jade -= lost;
+  P.temp = 50; P.status.veneno = P.status.sangrado = 0; addMoney(-lost); P.stamina = 100;
   R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; P.y = heightAt(P.x, P.z);
-  toast(`Has caído… Despiertas en ${G.camp ? 'tu campamento' : 'la estación'}${lost ? ` y has perdido ${lost} de jade` : ''}.`, 'bad', 5);
+  toast(`Has caído… Despiertas en ${G.camp ? 'tu campamento' : 'la estación'}${lost ? ` y has perdido ${lost} de ${coinLabel()}` : ''}.`, 'bad', 5);
 }

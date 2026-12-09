@@ -1,13 +1,16 @@
-// Mundo de la Jungla: terreno, río, vegetación recolectable, estación y ruinas
+// Mundo de cada territorio: terreno, agua, vegetación recolectable, estación (con tren) y arena del jefe
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fbm, hash, mulberry32, lerp, smooth, clamp } from './noise.js';
 import { WORLD, STATION_POS, ARENA_POS } from './data.js';
+import { BIOMES, BIOME_ORDER, COINS } from './biomes.js';
+import { G } from './state.js';
 import { mat, buildHumanoid, animHumanoid } from './models.js';
 import { toonMat, addOutline, instancedOutline, OUTLINE } from './toon.js';
 
 const STEP = 2, N = WORLD.SIZE / STEP; // 130 celdas
-let seed = 1, heights = null;
+let seed = 1, heights = null, B = BIOMES.jungla, oases = [];
+export const ARENA_POND = 7.5; // radio del estanque del Monstruo del Lago
 export const objects = [];
 const grid = new Map(), CELL = 8;
 const kinds = {};
@@ -19,11 +22,36 @@ const ZONES = [
   { ...ARENA_POS, r: 22, h: 1.0 },
 ];
 
+// Muros de roca de las cuevas: valor > 0.58 = pared que no se puede atravesar
+// (siempre queda un pasillo libre entre la estación y la arena del jefe)
+function segDist(x, z) {
+  const ax = STATION_POS.x, az = STATION_POS.z, bx = ARENA_POS.x - ax, bz = ARENA_POS.z - az;
+  const t = clamp(((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz), 0, 1);
+  return Math.hypot(x - ax - bx * t, z - az - bz * t);
+}
+const wallN = (x, z) => fbm(x * 0.018, z * 0.018, seed + 21) - (1 - smooth(4, 10, segDist(x, z))) * 0.35;
+export const isWall = (x, z) => B.terrain === 'cuevas' && wallN(x, z) > 0.585 &&
+  !ZONES.some(zn => Math.hypot(x - zn.x, z - zn.z) < zn.r + 10);
+function baseH(x, z) {
+  const T = B.terrain;
+  if (T === 'desierto') {
+    const dune = Math.pow(Math.abs(Math.sin(x * 0.045 + z * 0.018 + fbm(x * 0.01, z * 0.01, seed + 5) * 7)), 2.2);
+    return (fbm(x * 0.008, z * 0.008, seed) - 0.5) * 12 + dune * 2.6 + 2.2;
+  }
+  if (T === 'montanas') {
+    const ridge = 1 - Math.abs(fbm(x * 0.02, z * 0.02, seed + 8) * 2 - 1);
+    return (fbm(x * 0.009, z * 0.009, seed) - 0.5) * 34 + ridge * 7 + 3 + (fbm(x * 0.05, z * 0.05, seed + 3) - 0.5) * 3;
+  }
+  if (T === 'lagos') return (fbm(x * 0.012, z * 0.012, seed) - 0.5) * 15 + (fbm(x * 0.05, z * 0.05, seed + 3) - 0.5) * 2 - 0.1;
+  if (T === 'cuevas') return (fbm(x * 0.03, z * 0.03, seed) - 0.5) * 3 + 1.2 + smooth(0.54, 0.64, wallN(x, z)) * 15;
+  return (fbm(x * 0.011, z * 0.011, seed) - 0.5) * 16 + (fbm(x * 0.045, z * 0.045, seed + 3) - 0.5) * 3.5 + 2.4;
+}
 function rawH(x, z) {
-  let h = (fbm(x * 0.011, z * 0.011, seed) - 0.5) * 16 + (fbm(x * 0.045, z * 0.045, seed + 3) - 0.5) * 3.5 + 2.4;
-  const rd = Math.abs(x - riverX(z));
-  h = lerp(-2.3, h, smooth(2.5, 10, rd));
+  let h = baseH(x, z);
+  if (B.river) { const rd = Math.abs(x - riverX(z)), w = B.terrain === 'cuevas' ? 0.55 : 1; h = lerp(-2.3, h, smooth(2.5 * w, 10 * w, rd)); }
+  for (const o of oases) { const d = Math.hypot(x - o.x, z - o.z); h = lerp(-2.0, h, smooth(o.r * 0.6, o.r + 5, d)); }
   for (const zn of ZONES) { const d = Math.hypot(x - zn.x, z - zn.z); h = lerp(zn.h, h, smooth(zn.r, zn.r + 12, d)); }
+  if (B.boss === 'lago') { const d = Math.hypot(x - ARENA_POS.x, z - ARENA_POS.z); h = lerp(-1.75, h, smooth(ARENA_POND - 1, ARENA_POND + 1.5, d)); }
   const e = Math.max(Math.abs(x), Math.abs(z));
   if (e > 104) h += Math.pow(e - 104, 1.5) * 0.7;
   return h;
@@ -53,37 +81,88 @@ export function collide(pos, r) {
     const dx = pos.x - o.x, dz = pos.z - o.z, d = Math.hypot(dx, dz), m = r + o.r;
     if (d < m && d > 1e-4) { pos.x = o.x + dx / d * m; pos.z = o.z + dz / d * m; }
   }
+  // paredes de las cuevas: empujar hacia fuera del muro
+  for (let i = 0; i < 4 && isWall(pos.x, pos.z); i++) {
+    const e = 0.6, gx = wallN(pos.x + e, pos.z) - wallN(pos.x - e, pos.z), gz = wallN(pos.x, pos.z + e) - wallN(pos.x, pos.z - e), gl = Math.hypot(gx, gz) || 1;
+    pos.x -= gx / gl * 0.35; pos.z -= gz / gl * 0.35;
+  }
   const L = WORLD.LIMIT; pos.x = clamp(pos.x, -L, L); pos.z = clamp(pos.z, -L, L);
 }
 
 /* ---------------- Tipos de vegetación ---------------- */
 function g(geo, f) { f(geo); return geo; }
 function defineKinds() {
-  const leaf = mat('#ffffff'), bark = mat('#6b4a2e'), bark2 = mat('#8a7a64');
+  for (const k in kinds) delete kinds[k];
+  const leaf = mat('#ffffff'), bark = mat('#6b4a2e'), bark2 = mat('#8a7a64'), white = mat('#ffffff');
   const merge = list => mergeGeometries(list.map(x => x.index ? x.toNonIndexed() : x));
-  kinds.arbol = { n: 620, r: 0.55, hp: 4, give: 'madera', parts: [
+  const ring = (n, f) => merge(Array.from({ length: n }, (_, i) => f(i)));
+  // dense: solo en zonas de bosque · shore: junto al agua · noOutline: sin contorno (plantas pequeñas)
+  kinds.arbol = { r: 0.55, hp: 4, give: 'madera', dense: true, parts: [
     [g(new THREE.CylinderGeometry(0.32, 0.55, 6, 6), x => x.translate(0, 3, 0)), bark],
     [g(new THREE.IcosahedronGeometry(2.6, 0), x => { x.scale(1, 0.55, 1); x.translate(0, 6.4, 0); }), leaf, 'leaf'],
     [g(new THREE.IcosahedronGeometry(1.8, 0), x => { x.scale(1, 0.6, 1); x.translate(1, 7.5, 0.4); }), leaf, 'leaf2']] };
-  kinds.gigante = { n: 110, r: 1.0, hp: 7, give: 'madera', parts: [
+  kinds.gigante = { r: 1.0, hp: 7, give: 'madera', dense: true, bonus: 3, parts: [
     [g(new THREE.CylinderGeometry(0.55, 1.1, 11, 7), x => x.translate(0, 5.5, 0)), bark2],
     [merge([g(new THREE.CylinderGeometry(0.15, 0.15, 3, 4), x => { x.rotateZ(1.1); x.translate(1.2, 8, 0); }), g(new THREE.CylinderGeometry(0.15, 0.15, 3, 4), x => { x.rotateZ(-1.1); x.translate(-1.2, 9, 0); })]), bark2],
     [g(new THREE.IcosahedronGeometry(4.2, 0), x => { x.scale(1, 0.32, 1); x.translate(0, 11.3, 0); }), leaf, 'leaf']] };
-  kinds.banano = { n: 260, r: 0, hp: 1, give: 'fruta', regrow: 70, keep: true, parts: [
+  kinds.banano = { r: 0, hp: 1, give: 'fruta', regrow: 70, keep: true, parts: [
     [g(new THREE.CylinderGeometry(0.12, 0.2, 1.7, 5), x => x.translate(0, 0.85, 0)), mat('#5f8a3a')],
-    [merge([0, 1, 2, 3, 4].map(i => g(new THREE.BoxGeometry(0.35, 0.05, 1.6), x => { x.translate(0, 0, 0.8); x.rotateX(-0.45); x.rotateY(i * 1.26); x.translate(0, 1.7, 0); }))), mat('#4fa83f')],
+    [ring(5, i => g(new THREE.BoxGeometry(0.35, 0.05, 1.6), x => { x.translate(0, 0, 0.8); x.rotateX(-0.45); x.rotateY(i * 1.26); x.translate(0, 1.7, 0); })), mat('#4fa83f')],
     [g(new THREE.IcosahedronGeometry(0.28, 0), x => { x.scale(1, 1.4, 1); x.translate(0.18, 1.3, 0.1); }), mat('#f1cf3a'), 'fruit']] };
-  kinds.helecho = { n: 900, r: 0, hp: 1, give: 'fibra', regrow: 80, parts: [
-    [merge([0, 1, 2, 3, 4, 5].map(i => g(new THREE.ConeGeometry(0.18, 1.3, 3), x => { x.rotateX(1.0); x.translate(0, 0.35, 0.45); x.rotateY(i * 1.05); }))), leaf, 'fern']] };
-  kinds.roca = { n: 260, r: 0.9, hp: 3, give: 'piedra', parts: [
-    [g(new THREE.DodecahedronGeometry(1, 0), x => { x.scale(1, 0.7, 1); x.translate(0, 0.3, 0); }), mat('#ffffff'), 'rock']] };
-  kinds.obsidiana = { n: 55, r: 0.7, hp: 4, give: 'obsidiana', needs: 'pico', parts: [
-    [merge([g(new THREE.OctahedronGeometry(0.6, 0), x => { x.scale(1, 1.8, 1); x.translate(0, 0.8, 0); }), g(new THREE.OctahedronGeometry(0.45, 0), x => { x.scale(1, 1.6, 1); x.rotateZ(0.4); x.translate(0.5, 0.6, 0.2); })]),
-      mat('#2c2338', { emissive: 0x3a1f5c, emissiveIntensity: 0.35 })]] };
-  kinds.venenosa = { n: 130, r: 0, hp: 1, give: 'hierba', poison: true, regrow: 90, parts: [
-    [merge([0, 1, 2, 3, 4, 5, 6].map(i => g(new THREE.ConeGeometry(0.09, 0.9, 4), x => { x.rotateX(0.35); x.translate(0, 0.45, 0.12); x.rotateY(i * 0.9); }))), mat('#9b3fd1', { emissive: 0x5a1a80, emissiveIntensity: 0.3 })],
+  const fern = () => ring(6, i => g(new THREE.ConeGeometry(0.18, 1.3, 3), x => { x.rotateX(1.0); x.translate(0, 0.35, 0.45); x.rotateY(i * 1.05); }));
+  kinds.helecho = { r: 0, hp: 1, give: 'fibra', regrow: 80, noOutline: true, parts: [[fern(), leaf, 'fern']] };
+  kinds.roca = { r: 0.9, hp: 3, give: 'piedra', parts: [
+    [g(new THREE.DodecahedronGeometry(1, 0), x => { x.scale(1, 0.7, 1); x.translate(0, 0.3, 0); }), white, 'rock']] };
+  const crystal = () => merge([g(new THREE.OctahedronGeometry(0.6, 0), x => { x.scale(1, 1.8, 1); x.translate(0, 0.8, 0); }), g(new THREE.OctahedronGeometry(0.45, 0), x => { x.scale(1, 1.6, 1); x.rotateZ(0.4); x.translate(0.5, 0.6, 0.2); })]);
+  kinds.obsidiana = { r: 0.7, hp: 4, give: 'obsidiana', needs: 'pico', clump: true, parts: [
+    [crystal(), mat('#2c2338', { emissive: 0x3a1f5c, emissiveIntensity: 0.35 })]] };
+  kinds.venenosa = { r: 0, hp: 1, give: 'hierba', poison: true, regrow: 90, noOutline: true, parts: [
+    [ring(7, i => g(new THREE.ConeGeometry(0.09, 0.9, 4), x => { x.rotateX(0.35); x.translate(0, 0.45, 0.12); x.rotateY(i * 0.9); })), mat('#9b3fd1', { emissive: 0x5a1a80, emissiveIntensity: 0.3 })],
     [g(new THREE.IcosahedronGeometry(0.16, 0), x => x.translate(0, 0.95, 0)), mat('#ff5fd0', { emissive: 0xff2fb0, emissiveIntensity: 0.6 })]] };
+  // Desierto
+  const palmTrunk = new THREE.CylinderGeometry(0.2, 0.34, 6, 6); palmTrunk.translate(0, 3, 0);
+  { const p = palmTrunk.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i) / 6; p.setX(i, p.getX(i) + y * y * 1.3); } }
+  kinds.palmera = { r: 0.45, hp: 4, give: 'madera', nearWater: true, parts: [
+    [palmTrunk, mat('#a07a4a')],
+    [ring(7, i => g(new THREE.BoxGeometry(0.55, 0.06, 3.0), x => { x.translate(0, 0, 1.5); x.rotateX(0.38); x.rotateY(i * 0.9); x.translate(1.3, 6.05, 0); })), leaf, 'palm'],
+    [ring(3, i => g(new THREE.IcosahedronGeometry(0.2, 0), x => x.translate(1.3 + Math.cos(i * 2.1) * 0.3, 5.75, Math.sin(i * 2.1) * 0.3))), mat('#7a5a2a')]] };
+  kinds.cactus = { r: 0.4, hp: 2, give: 'fruta', regrow: 90, keep: true, parts: [
+    [merge([g(new THREE.CylinderGeometry(0.32, 0.36, 3, 7), x => x.translate(0, 1.5, 0)),
+      g(new THREE.CylinderGeometry(0.18, 0.18, 0.9, 6), x => { x.rotateZ(Math.PI / 2); x.translate(0.6, 1.3, 0); }), g(new THREE.CylinderGeometry(0.18, 0.18, 1.1, 6), x => x.translate(1.0, 1.8, 0)),
+      g(new THREE.CylinderGeometry(0.16, 0.16, 0.7, 6), x => { x.rotateZ(Math.PI / 2); x.translate(-0.5, 1.9, 0); }), g(new THREE.CylinderGeometry(0.16, 0.16, 0.8, 6), x => x.translate(-0.85, 2.25, 0))]), mat('#4f8a3a')],
+    [ring(3, i => g(new THREE.IcosahedronGeometry(0.16, 0), x => x.translate([0, 1.0, -0.85][i], [3.05, 2.4, 2.7][i], 0))), mat('#e85a8a'), 'fruit']] };
+  kinds.matorral = { r: 0, hp: 1, give: 'fibra', regrow: 80, noOutline: true, parts: [[fern(), leaf, 'dry']] };
+  // Montañas
+  kinds.pino = { r: 0.5, hp: 4, give: 'madera', dense: true, parts: [
+    [g(new THREE.CylinderGeometry(0.2, 0.35, 2.4, 6), x => x.translate(0, 1.2, 0)), bark],
+    [merge([g(new THREE.ConeGeometry(2.0, 3.0, 7), x => x.translate(0, 3.2, 0)), g(new THREE.ConeGeometry(1.5, 2.6, 7), x => x.translate(0, 4.8, 0)), g(new THREE.ConeGeometry(0.95, 2.0, 7), x => x.translate(0, 6.2, 0))]), leaf, 'pine']] };
+  kinds.bayas = { r: 0, hp: 1, give: 'fruta', regrow: 70, keep: true, parts: [
+    [g(new THREE.IcosahedronGeometry(0.8, 0), x => { x.scale(1, 0.7, 1); x.translate(0, 0.55, 0); }), leaf, 'bush'],
+    [ring(6, i => g(new THREE.IcosahedronGeometry(0.11, 0), x => x.translate(Math.cos(i * 1.1) * 0.62, 0.55 + (i % 3) * 0.18, Math.sin(i * 1.1) * 0.62))), mat('#d8304a'), 'fruit']] };
+  kinds.hierbaAlta = { r: 0, hp: 1, give: 'fibra', regrow: 80, noOutline: true, parts: [
+    [ring(7, i => g(new THREE.ConeGeometry(0.07, 1.1, 3), x => { x.rotateX(0.25); x.translate(0, 0.5, 0.15); x.rotateY(i * 0.9); })), leaf, 'grass']] };
+  // Lagos
+  kinds.sauce = { r: 0.6, hp: 5, give: 'madera', parts: [
+    [g(new THREE.CylinderGeometry(0.35, 0.6, 4.2, 6), x => x.translate(0, 2.1, 0)), bark],
+    [g(new THREE.IcosahedronGeometry(2.8, 0), x => { x.scale(1, 0.75, 1); x.translate(0, 5.0, 0); }), leaf, 'willow'],
+    [g(new THREE.CylinderGeometry(2.4, 3.1, 2.6, 8, 1, true), x => x.translate(0, 3.4, 0)), leaf, 'willow2']] };
+  kinds.juncos = { r: 0, hp: 1, give: 'fibra', regrow: 70, noOutline: true, shore: true, parts: [
+    [ring(7, i => g(new THREE.ConeGeometry(0.05, 1.9, 3), x => { x.rotateX(0.12); x.translate(0, 0.9, 0.18); x.rotateY(i * 0.9); })), leaf, 'reed'],
+    [ring(3, i => g(new THREE.CylinderGeometry(0.07, 0.07, 0.3, 5), x => x.translate(Math.cos(i * 2.1) * 0.25, 1.75, Math.sin(i * 2.1) * 0.25))), mat('#6a4022')]] };
+  // Cuevas
+  kinds.setaGigante = { r: 0.55, hp: 4, give: 'madera', parts: [
+    [g(new THREE.CylinderGeometry(0.3, 0.5, 4, 7), x => x.translate(0, 2, 0)), mat('#d8d0c0')],
+    [g(new THREE.SphereGeometry(2.2, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2), x => { x.scale(1, 0.6, 1); x.translate(0, 3.9, 0); }), mat('#ffffff', { emissive: 0x5a2a90, emissiveIntensity: 0.55 }), 'cap']] };
+  kinds.hongo = { r: 0, hp: 1, give: 'fruta', regrow: 80, keep: true, parts: [
+    [g(new THREE.DodecahedronGeometry(0.35, 0), x => { x.scale(1, 0.5, 1); x.translate(0, 0.08, 0); }), mat('#4a4058')],
+    [ring(3, i => g(new THREE.SphereGeometry(0.22, 6, 3, 0, Math.PI * 2, 0, Math.PI / 2), x => x.translate(Math.cos(i * 2.1) * 0.25, 0.3 + i * 0.07, Math.sin(i * 2.1) * 0.25))), mat('#7affd8', { emissive: 0x2affb0, emissiveIntensity: 0.9 }), 'fruit']] };
+  kinds.musgo = { r: 0, hp: 1, give: 'fibra', regrow: 80, noOutline: true, parts: [[fern(), leaf, 'moss']] };
+  kinds.cristal = { r: 0.7, hp: 4, give: 'obsidiana', needs: 'pico', clump: true, parts: [
+    [crystal(), mat('#7ad8ff', { emissive: 0x2a9ad0, emissiveIntensity: 0.9 })]] };
+  kinds.estalagmita = { r: 0.6, hp: 3, give: 'piedra', parts: [
+    [merge([g(new THREE.ConeGeometry(0.6, 2.8, 6), x => x.translate(0, 1.4, 0)), g(new THREE.ConeGeometry(0.35, 1.6, 6), x => x.translate(0.6, 0.8, 0.2))]), white, 'rock']] };
 }
+export const isTree = o => kinds[o.kind] && kinds[o.kind].give === 'madera';
 
 const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -97,35 +176,58 @@ export function setObjVisible(o, vis) {
   });
 }
 
+// Color de cada ejemplar según la etiqueta de la pieza y el territorio
+function tagColor(tag, col, r, h) {
+  const T = B.terrain;
+  if (tag === 'leaf') col.setHSL((T === 'lagos' ? 0.22 : 0.26) + r() * 0.08, 0.62 + r() * 0.2, 0.3 + r() * 0.1);
+  else if (tag === 'leaf2') col.setHSL(0.22 + r() * 0.08, 0.7, 0.38 + r() * 0.08);
+  else if (tag === 'fern') col.setHSL(0.29 + r() * 0.06, 0.68, 0.34 + r() * 0.1);
+  else if (tag === 'rock') {
+    if (T === 'desierto') col.setHSL(0.08 + r() * 0.02, 0.35, 0.55 + r() * 0.1);
+    else if (T === 'cuevas') col.setHSL(0.75, 0.1, 0.25 + r() * 0.1);
+    else if (T === 'montanas' && h > 9) col.setHSL(0.58, 0.08, 0.7 + r() * 0.12);
+    else col.setHSL(0.1, 0.05 + r() * 0.08, 0.42 + r() * 0.12);
+  }
+  else if (tag === 'palm') col.setHSL(0.24 + r() * 0.06, 0.55, 0.36 + r() * 0.08);
+  else if (tag === 'dry') col.setHSL(0.11 + r() * 0.04, 0.45, 0.45 + r() * 0.1);
+  else if (tag === 'pine') { if (h > 9) col.setHSL(0.45, 0.15, 0.7 + r() * 0.1); else col.setHSL(0.38 + r() * 0.04, 0.45, 0.2 + r() * 0.08); }
+  else if (tag === 'bush') col.setHSL(0.32 + r() * 0.05, 0.5, 0.26 + r() * 0.08);
+  else if (tag === 'grass') col.setHSL(0.2 + r() * 0.06, 0.4, 0.45 + r() * 0.1);
+  else if (tag === 'willow' || tag === 'willow2') col.setHSL(0.2 + r() * 0.05, 0.55, (tag === 'willow' ? 0.38 : 0.32) + r() * 0.06);
+  else if (tag === 'reed') col.setHSL(0.22 + r() * 0.05, 0.5, 0.36 + r() * 0.08);
+  else if (tag === 'cap') col.setHSL(0.72 + r() * 0.14, 0.5, 0.45 + r() * 0.1);
+  else if (tag === 'moss') col.setHSL(0.45 + r() * 0.06, 0.5, 0.28 + r() * 0.08);
+  else return false;
+  return true;
+}
+
 function placeVegetation(scene) {
   const r = mulberry32(seed * 7 + 3);
   const col = new THREE.Color();
   for (const [name, k] of Object.entries(kinds)) {
+    k.n = B.veg[name] || 0;
+    if (!k.n) { k.meshes = []; continue; }
     k.meshes = k.parts.map(([geo, m]) => {
-      const im = new THREE.InstancedMesh(geo, m, k.n); im.castShadow = name !== 'helecho'; im.receiveShadow = true; im.frustumCulled = false; scene.add(im);
-      if (name !== 'helecho' && name !== 'venenosa') { im.userData.outline = instancedOutline(im, name === 'gigante' ? OUTLINE.fine * 1.4 : OUTLINE.fine); scene.add(im.userData.outline); }
+      const im = new THREE.InstancedMesh(geo, m, k.n); im.castShadow = !k.noOutline; im.receiveShadow = true; im.frustumCulled = false; scene.add(im);
+      if (!k.noOutline) { im.userData.outline = instancedOutline(im, name === 'gigante' ? OUTLINE.fine * 1.4 : OUTLINE.fine); scene.add(im.userData.outline); }
       return im;
     });
     let placed = 0, tries = 0;
-    while (placed < k.n && tries < k.n * 20) {
+    while (placed < k.n && tries < k.n * 25) {
       tries++;
       const x = (r() - 0.5) * 222, z = (r() - 0.5) * 222, h = heightAt(x, z);
       if (h < WORLD.WATER_Y + 0.25) continue;
-      if (ZONES.some(zn => Math.hypot(x - zn.x, z - zn.z) < zn.r + (name === 'helecho' ? 0 : 3))) continue;
+      if (isWall(x, z) || (B.terrain === 'cuevas' && h > 4)) continue;
+      if (ZONES.some(zn => Math.hypot(x - zn.x, z - zn.z) < zn.r + (k.noOutline ? 0 : 3))) continue;
+      if (k.shore && h > WORLD.WATER_Y + 1.3) continue;
+      if (k.nearWater && !oases.some(o => Math.hypot(x - o.x, z - o.z) < o.r + 16) && r() > 0.2) continue;
       const dens = fbm(x * 0.03, z * 0.03, seed + 50);
-      if ((name === 'arbol' || name === 'gigante') && dens < 0.38) continue;
-      if (name === 'obsidiana' && hash(Math.floor(x / 30), Math.floor(z / 30), seed) < 0.55) continue;
-      const s = name === 'roca' ? 0.6 + r() * 0.9 : name === 'helecho' ? 0.7 + r() * 0.7 : 0.8 + r() * 0.45;
+      if (k.dense && dens < 0.38) continue;
+      if (k.clump && hash(Math.floor(x / 30), Math.floor(z / 30), seed) < 0.55) continue;
+      const s = k.parts[0][2] === 'rock' ? 0.6 + r() * 0.9 : k.noOutline ? 0.7 + r() * 0.7 : 0.8 + r() * 0.45;
       const o = { kind: name, x, z, y: h - 0.05, s, rot: r() * 6.28, r: k.r * s, hp: k.hp, maxHp: k.hp, alive: true, idx: placed, regrow: 0, empty: false };
       objects.push(o); addToGrid(o); setObjVisible(o, true);
-      k.parts.forEach(([, , tag], pi) => {
-        if (tag === 'leaf') col.setHSL(0.26 + r() * 0.08, 0.62 + r() * 0.2, 0.3 + r() * 0.1);
-        else if (tag === 'leaf2') col.setHSL(0.22 + r() * 0.08, 0.7, 0.38 + r() * 0.08);
-        else if (tag === 'fern') col.setHSL(0.29 + r() * 0.06, 0.68, 0.34 + r() * 0.1);
-        else if (tag === 'rock') col.setHSL(0.1, 0.05 + r() * 0.08, 0.42 + r() * 0.12);
-        else return;
-        k.meshes[pi].setColorAt(placed, col);
-      });
+      k.parts.forEach(([, , tag], pi) => { if (tag && tagColor(tag, col, r, h)) k.meshes[pi].setColorAt(placed, col); });
       placed++;
     }
     k.count = placed; k.meshes.forEach(m => { m.count = placed; if (m.userData.outline) m.userData.outline.count = placed; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
@@ -137,9 +239,10 @@ let waterTex = null;
 // Agua de dibujo animado: azul turquesa con ondas blancas
 function cartoonWaterTexture() {
   const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S;
-  const g = cv.getContext('2d'), r = mulberry32(99);
-  g.fillStyle = '#1fa3b8'; g.fillRect(0, 0, S, S);
-  g.fillStyle = '#2bb7c9';
+  const g = cv.getContext('2d'), r = mulberry32(99), T = B.terrain;
+  const [c1, c2] = T === 'cuevas' ? ['#1a3a5a', '#24507a'] : T === 'montanas' ? ['#4fb6d8', '#7ccbe6'] : T === 'lagos' ? ['#1f8fa0', '#2aa6b2'] : ['#1fa3b8', '#2bb7c9'];
+  g.fillStyle = c1; g.fillRect(0, 0, S, S);
+  g.fillStyle = c2;
   for (let i = 0; i < 14; i++) { g.beginPath(); g.ellipse(r() * S, r() * S, 30 + r() * 30, 12 + r() * 10, 0, 0, 6.28); g.fill(); }
   g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 3; g.lineCap = 'round';
   for (let i = 0; i < 16; i++) {
@@ -153,6 +256,30 @@ function cartoonWaterTexture() {
   t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter;
   return t;
 }
+// Color del suelo según el territorio
+function groundColor(c, cx, cy, cz, slope, n) {
+  const T = B.terrain;
+  const arena = Math.hypot(cx - ARENA_POS.x, cz - ARENA_POS.z) < 19 + n * 4, station = Math.hypot(cx - STATION_POS.x, cz - STATION_POS.z) < 11 + n * 4;
+  if (T === 'cuevas') {
+    if (cy < WORLD.WATER_Y + 0.4) return c.set('#3a3448');
+    if (cy > 3.5 || slope > 2.2) return c.setHSL(0.74, 0.08, 0.16 + n * 0.08);
+    if (arena) return c.setHSL(0.78, 0.25, 0.24 + n * 0.08);
+    if (station) return c.set('#6a5040');
+    return c.setHSL(0.72 + n * 0.06, 0.14, 0.2 + n * 0.08);
+  }
+  if (cy < WORLD.WATER_Y + 0.4) return c.set(T === 'montanas' ? '#b9b2a2' : T === 'lagos' ? '#a89a6a' : '#e8d39a');
+  if (arena) return T === 'desierto' ? c.setHSL(0.08, 0.4, 0.5 + n * 0.08) : T === 'montanas' ? c.setHSL(0.55, 0.3, 0.82 + n * 0.08) : T === 'lagos' ? c.setHSL(0.2, 0.35, 0.3 + n * 0.08) : c.setHSL(0.1, 0.12, 0.38 + n * 0.1);
+  if (station) return c.set(T === 'montanas' ? '#9a8a74' : '#c79a5e');
+  if (T === 'desierto') { if (slope > 2.6) return c.setHSL(0.07, 0.45, 0.45 + n * 0.1); return c.setHSL(0.1 + n * 0.02, 0.55, 0.56 + n * 0.08); }
+  if (T === 'montanas') {
+    if (cy > 10 + n * 4) return c.setHSL(0.58, 0.15, 0.88 + n * 0.08);
+    if (slope > 2.0) return c.setHSL(0.6, 0.06, 0.42 + n * 0.12);
+    return c.setHSL(0.27 + n * 0.05, 0.35, 0.3 + n * 0.1);
+  }
+  if (T === 'lagos') { if (slope > 2.2) return c.setHSL(0.09, 0.1, 0.36 + n * 0.1); return c.setHSL(0.22 + n * 0.08, 0.5, 0.32 + n * 0.1); }
+  if (slope > 2.2 || cy > 9) return c.setHSL(0.08, 0.06, 0.36 + n * 0.1);
+  return c.setHSL(0.24 + n * 0.07, 0.62, 0.3 + n * 0.1);
+}
 function buildTerrain(scene) {
   const R = N + 1; heights = new Float32Array(R * R);
   for (let j = 0; j < R; j++) for (let i = 0; i < R; i++) heights[j * R + i] = rawH(-WORLD.HALF + i * STEP, -WORLD.HALF + j * STEP);
@@ -165,11 +292,7 @@ function buildTerrain(scene) {
     const cx = (p.getX(t) + p.getX(t + 1) + p.getX(t + 2)) / 3, cz = (p.getZ(t) + p.getZ(t + 1) + p.getZ(t + 2)) / 3;
     const cy = (p.getY(t) + p.getY(t + 1) + p.getY(t + 2)) / 3, slope = Math.abs(p.getY(t) - p.getY(t + 1)) + Math.abs(p.getY(t) - p.getY(t + 2));
     const n = fbm(cx * 0.08, cz * 0.08, seed + 9);
-    if (cy < WORLD.WATER_Y + 0.4) c.set('#e8d39a');
-    else if (Math.hypot(cx - ARENA_POS.x, cz - ARENA_POS.z) < 19 + n * 4) c.setHSL(0.1, 0.12, 0.38 + n * 0.1);
-    else if (Math.hypot(cx - STATION_POS.x, cz - STATION_POS.z) < 11 + n * 4) c.set('#c79a5e');
-    else if (slope > 2.2 || cy > 9) c.setHSL(0.08, 0.06, 0.36 + n * 0.1);
-    else c.setHSL(0.24 + n * 0.07, 0.62, 0.3 + n * 0.1);
+    groundColor(c, cx, cy, cz, slope, n);
     for (let k = 0; k < 3; k++) { cols[(t + k) * 3] = c.r; cols[(t + k) * 3 + 1] = c.g; cols[(t + k) * 3 + 2] = c.b; }
   }
   ng.setAttribute('color', new THREE.BufferAttribute(cols, 3));
@@ -183,7 +306,12 @@ function buildTerrain(scene) {
   minimapCanvas = document.createElement('canvas'); minimapCanvas.width = minimapCanvas.height = R;
   const mg = minimapCanvas.getContext('2d'), im = mg.createImageData(R, R);
   for (let k = 0; k < R * R; k++) {
-    const h = heights[k]; let rgb = h < WORLD.WATER_Y ? [47, 125, 134] : h > 9 ? [110, 104, 96] : [52 + h * 3, 104 + h * 3, 48];
+    const h = heights[k], T = B.terrain; let rgb;
+    if (h < WORLD.WATER_Y) rgb = T === 'cuevas' ? [30, 60, 100] : [47, 125, 134];
+    else if (T === 'desierto') rgb = [196 + h * 2, 160 + h * 2, 100];
+    else if (T === 'montanas') rgb = h > 10 ? [220, 228, 236] : [70 + h * 4, 100 + h * 4, 70 + h * 3];
+    else if (T === 'cuevas') rgb = h > 3.5 ? [24, 20, 30] : [80, 70, 96];
+    else rgb = h > 9 ? [110, 104, 96] : [52 + h * 3, 104 + h * 3, 48];
     im.data[k * 4] = rgb[0]; im.data[k * 4 + 1] = rgb[1]; im.data[k * 4 + 2] = rgb[2]; im.data[k * 4 + 3] = 255;
   }
   mg.putImageData(im, 0, 0);
@@ -193,36 +321,79 @@ function buildTerrain(scene) {
 function solid(x, z, r) { const o = { kind: 'solid', x, z, r, alive: true }; addToGrid(o); }
 function buildStation(scene) {
   const g = new THREE.Group(), { x, z } = STATION_POS, y = heightAt(x, z); g.position.set(x, y, z);
-  const wood = mat('#8a5a33'), dark = mat('#5a3a22'), roof = mat('#c9673a'), metal = mat('#7d868c'), jade = mat('#4fbf7a', { emissive: 0x1f6a3a, emissiveIntensity: 0.4 });
+  const st = B.station, coinC = COINS[B.coin].c;
+  const wood = mat(st.wood), dark = mat('#5a3a22'), roof = mat(st.roof), metal = mat('#7d868c'), sign = mat(coinC, { emissive: new THREE.Color(coinC).multiplyScalar(0.4), emissiveIntensity: 0.6 });
   const add = (geo, m, px, py, pz, ry = 0) => { const me = new THREE.Mesh(geo, m); me.position.set(px, py, pz); me.rotation.y = ry; me.castShadow = me.receiveShadow = true; g.add(me); return me; };
   add(new THREE.BoxGeometry(14, 0.5, 6), wood, 0, 0.25, 0);
   for (const [px, pz] of [[-6, -2.5], [6, -2.5], [-6, 2.5], [6, 2.5]]) add(new THREE.BoxGeometry(0.4, 4, 0.4), dark, px, 2.2, pz);
   add(new THREE.ConeGeometry(9, 2.4, 4), roof, 0, 5.2, 0, Math.PI / 4).scale.set(1, 1, 0.5);
   add(new THREE.BoxGeometry(3.4, 1.1, 1), dark, 2, 1.05, 1.6);              // mostrador
-  add(new THREE.BoxGeometry(2.4, 1.2, 0.15), jade, -3, 3.4, 2.6);           // cartel
-  // vías hacia el borde (las futuras conexiones)
+  add(new THREE.BoxGeometry(2.4, 1.2, 0.15), sign, -3, 3.4, 2.6);           // cartel con el color de la moneda
+  // vías hacia el borde (las conexiones con otros territorios)
   for (let i = 0; i < 40; i++) add(new THREE.BoxGeometry(0.4, 0.15, 2.6), dark, 8 - i * 1.1, 0.08, -4.5);
   for (const o of [-0.6, 0.6]) add(new THREE.BoxGeometry(44, 0.15, 0.12), metal, -13.5, 0.2, -4.5 + o);
+  // tren aparcado si este territorio ya está conectado
+  const i = BIOME_ORDER.indexOf(G.biome), prev = BIOME_ORDER[i - 1];
+  if ((G.rails && G.rails[G.biome]) || (prev && G.rails && G.rails[prev])) buildTrain(g, -9, -4.5);
   addOutline(g, OUTLINE.fine); scene.add(g);
   solid(x + 2, z + 1.6, 1.2); solid(x + 0.5, z + 1.6, 1.2); solid(x + 3.5, z + 1.6, 1.2);
   merchant = buildHumanoid({ skin: '#c68a5e', outfit: '#3f8a5a', hat: '#e2a440', hair: '#5a5550', headwear: 'hat' });
   merchant.group.position.set(x + 2, y + 0.5, z + 0.6);
   scene.add(merchant.group);
 }
+// Locomotora de vapor y un vagón, de caricatura
+function buildTrain(g, px, pz) {
+  const red = mat('#b5413a'), black = mat('#2a2a30'), brass = mat('#d9a441'), wood = mat('#8a5a33');
+  const add = (geo, m, x, y, z, rx = 0, rz = 0) => { const me = new THREE.Mesh(geo, m); me.position.set(px + x, y, pz + z); me.rotation.x = rx; me.rotation.z = rz; me.castShadow = true; g.add(me); return me; };
+  add(new THREE.BoxGeometry(6.2, 0.4, 1.9), black, 0, 0.75, 0);
+  add(new THREE.CylinderGeometry(0.85, 0.85, 3.6, 10), red, 1.0, 1.75, 0, 0, Math.PI / 2);
+  add(new THREE.CylinderGeometry(0.88, 0.88, 0.2, 10), brass, 2.85, 1.75, 0, 0, Math.PI / 2);
+  add(new THREE.CylinderGeometry(0.25, 0.4, 1.1, 8), black, 2.2, 3.0, 0);
+  add(new THREE.BoxGeometry(2.0, 2.2, 1.9), red, -1.9, 2.0, 0);
+  add(new THREE.BoxGeometry(2.3, 0.25, 2.2), black, -1.9, 3.2, 0);
+  for (const wx of [-2.2, -0.6, 1.0, 2.4]) for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.45, 0.45, 0.2, 10), black, wx, 0.5, s * 0.95, Math.PI / 2);
+  add(new THREE.BoxGeometry(4.2, 1.3, 1.8), wood, -6.0, 1.4, 0);
+  add(new THREE.BoxGeometry(4.4, 0.3, 2.0), black, -6.0, 0.7, 0);
+  for (const wx of [-7.3, -4.7]) for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.4, 0.4, 0.2, 10), black, wx, 0.45, s * 0.9, Math.PI / 2);
+}
+// Arena del jefe, distinta en cada territorio
 function buildRuins(scene) {
-  const stone = mat('#8e8676'), moss = mat('#5d7d3a'), { x, z } = ARENA_POS, r = mulberry32(seed + 77);
+  const T = B.terrain, { x, z } = ARENA_POS, r = mulberry32(seed + 77);
+  const glow = T === 'cuevas' ? { emissive: 0x7a30d0, emissiveIntensity: 0.5 } : T === 'montanas' ? { emissive: 0x3a7aa0, emissiveIntensity: 0.25 } : {};
+  const stone = mat(B.ruins.stone, glow), cap = mat(B.ruins.cap), R = T === 'lagos' ? 17 : 20;
   for (let i = 0; i < 12; i++) {
-    const a = i / 12 * Math.PI * 2 + 0.1, px = x + Math.cos(a) * 20, pz = z + Math.sin(a) * 20, hgt = 2 + r() * 5;
-    const me = new THREE.Mesh(new THREE.BoxGeometry(1.6, hgt, 1.6), stone); me.position.set(px, heightAt(px, pz) + hgt / 2 - 0.2, pz); me.rotation.y = a; me.rotation.z = (r() - 0.5) * 0.2;
+    const a = i / 12 * Math.PI * 2 + 0.1, px = x + Math.cos(a) * R, pz = z + Math.sin(a) * R, hgt = 2 + r() * 5;
+    const geo = T === 'montanas' || T === 'cuevas' ? new THREE.ConeGeometry(1.1, hgt * 1.3, 5) : T === 'lagos' ? new THREE.CylinderGeometry(0.35, 0.45, hgt, 6) : new THREE.BoxGeometry(1.6, hgt, 1.6);
+    const me = new THREE.Mesh(geo, stone); me.position.set(px, heightAt(px, pz) + hgt / 2 - 0.2, pz); me.rotation.y = a; me.rotation.z = (r() - 0.5) * 0.2;
     me.castShadow = me.receiveShadow = true; addOutline(me, OUTLINE.fine); scene.add(me);
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.4, 1.8), moss); cap.position.set(px, me.position.y + hgt / 2, pz); addOutline(cap, OUTLINE.fine); scene.add(cap);
-    solid(px, pz, 1.1);
+    if (T === 'jungla' || T === 'desierto' || T === 'lagos') {
+      const c = new THREE.Mesh(T === 'lagos' ? new THREE.ConeGeometry(0.6, 0.8, 6) : new THREE.BoxGeometry(1.8, 0.4, 1.8), cap);
+      c.position.set(px, me.position.y + hgt / 2 + (T === 'lagos' ? 0.3 : 0), pz); addOutline(c, OUTLINE.fine); scene.add(c);
+    }
+    solid(px, pz, T === 'lagos' ? 0.5 : 1.1);
   }
-  const head = new THREE.Mesh(new THREE.DodecahedronGeometry(3, 0), stone); head.position.set(x, heightAt(x, z - 26) + 2, z - 27); head.castShadow = true; addOutline(head, OUTLINE.fine); scene.add(head);
+  const deco = (geo, m, px, py, pz, ry = 0) => { const me = new THREE.Mesh(geo, m); me.position.set(px, py, pz); me.rotation.y = ry; me.castShadow = true; addOutline(me, OUTLINE.fine); scene.add(me); return me; };
+  if (T === 'jungla') deco(new THREE.DodecahedronGeometry(3, 0), stone, x, heightAt(x, z - 26) + 2, z - 27);
+  if (T === 'desierto') { deco(new THREE.ConeGeometry(11, 10, 4), stone, x, heightAt(x, z - 30) + 4.5, z - 32, Math.PI / 4); deco(new THREE.BoxGeometry(2.2, 0.9, 4.2), cap, x, heightAt(x, z) + 0.45, z - 3); }
+  if (T === 'montanas') for (let i = 0; i < 4; i++) deco(new THREE.OctahedronGeometry(2.2, 0), stone, x - 6 + i * 4, heightAt(x, z - 27) + 2.5 + (i % 2), z - 27, i).scale.set(0.7, 2, 0.7);
+  if (T === 'cuevas') for (let i = 0; i < 5; i++) { const a = i * 1.3; deco(new THREE.OctahedronGeometry(1.4, 0), stone, x + Math.cos(a) * 10, heightAt(x, z) + 1.5, z + Math.sin(a) * 10, a).scale.set(0.6, 1.8, 0.6); }
 }
 
-export function buildWorld(scene, sd) {
-  seed = sd; objects.length = 0; grid.clear();
+export function buildWorld(scene, sd, biomeId = 'jungla') {
+  B = BIOMES[biomeId] || BIOMES.jungla;
+  seed = sd + BIOME_ORDER.indexOf(biomeId) * 1013; objects.length = 0; grid.clear();
+  // oasis del desierto (charcas de agua)
+  oases = [];
+  if (B.oases) {
+    const r = mulberry32(seed + 31);
+    for (let k = 0; oases.length < B.oases && k < 400; k++) {
+      const ox = (r() - 0.5) * 190, oz = (r() - 0.5) * 190;
+      if (ZONES.some(zn => Math.hypot(ox - zn.x, oz - zn.z) < zn.r + 22) || oases.some(o => Math.hypot(ox - o.x, oz - o.z) < 45)) continue;
+      oases.push({ x: ox, z: oz, r: 6 + r() * 3 });
+    }
+    // un oasis siempre cerca de la estación
+    oases.push({ x: STATION_POS.x + 24, z: STATION_POS.z - 18, r: 6 });
+  }
   buildTerrain(scene); defineKinds(); placeVegetation(scene); buildStation(scene); buildRuins(scene);
 }
 
@@ -235,7 +406,7 @@ export function hitObject(o, tools) {
   if (o.hp > 0) return { partial: true };
   if (k.keep) { o.empty = true; setObjVisible(o, 'empty'); }
   else { o.alive = false; setObjVisible(o, false); }
-  o.regrow = k.regrow || (o.kind === 'roca' || o.kind === 'obsidiana' ? 240 : 180);
+  o.regrow = k.regrow || (k.give === 'piedra' || k.give === 'obsidiana' ? 240 : 180);
   return { give: k.give, poison: !!k.poison, kind: o.kind };
 }
 export function destroyObject(o, regrow = 200) { if (o.alive && o.kind !== 'solid') { o.alive = false; o.regrow = regrow; setObjVisible(o, false); } }
@@ -249,4 +420,4 @@ export function updateWorld(dt) {
     }
   }
 }
-export function objKindName(o) { return { arbol: 'Árbol', gigante: 'Ceiba gigante', banano: 'Banano', helecho: 'Helecho', roca: 'Roca', obsidiana: 'Obsidiana', venenosa: 'Planta venenosa' }[o.kind]; }
+export function objKindName(o) { return { arbol: 'Árbol', gigante: 'Ceiba gigante', banano: 'Banano', helecho: 'Helecho', roca: 'Roca', obsidiana: 'Obsidiana', venenosa: 'Planta venenosa', palmera: 'Palmera', cactus: 'Cactus', matorral: 'Matorral', pino: 'Pino', bayas: 'Arbusto de bayas', hierbaAlta: 'Hierba alta', sauce: 'Sauce', juncos: 'Juncos', setaGigante: 'Seta gigante', hongo: 'Hongos luminosos', musgo: 'Musgo', cristal: 'Cristal', estalagmita: 'Estalagmita' }[o.kind]; }

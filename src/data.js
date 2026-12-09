@@ -6,7 +6,7 @@ export const DAY_LEN = 420; // segundos por día completo
 export const SAVE_KEY = 'tdm3d-v1';
 
 export const CLASSES = {
-  cazador: { n: 'Cazador', d: '+30 % de daño. Las presas sueltan más jade.', dmg: 1.3, spd: 1, hp: 100, need: 1, yield: 0, skill: 'Golpe certero', sd: 'El siguiente golpe hace triple daño.', hat: '#6b4a2b', weapon: 'arco' },
+  cazador: { n: 'Cazador', d: '+30 % de daño. Las presas sueltan más monedas.', dmg: 1.3, spd: 1, hp: 100, need: 1, yield: 0, skill: 'Golpe certero', sd: 'El siguiente golpe hace triple daño.', hat: '#6b4a2b', weapon: 'arco' },
   explorador: { n: 'Explorador', d: '+20 % de velocidad y gasta menos energía al esquivar.', dmg: 1, spd: 1.2, hp: 100, need: 1, yield: 0, skill: 'Esprint', sd: 'Corre muy rápido durante 4 s.', hat: '#c9a46a', weapon: 'hacha' },
   ingeniero: { n: 'Ingeniero', d: 'Recoge +1 de cada recurso. Fabricar cuesta menos.', dmg: 1, spd: 1, hp: 100, need: 1, yield: 1, skill: 'Doble cosecha', sd: 'Recoge el doble durante 12 s.', hat: '#e8c33a', weapon: 'pala' },
   superviviente: { n: 'Superviviente', d: '130 de vida, menos hambre y sed, resiste el veneno.', dmg: 1, spd: 1, hp: 130, need: 0.7, yield: 0, skill: 'Segundo aliento', sd: 'Recupera 40 de vida y cura estados.', hat: '#c4473a', weapon: 'lanza' },
@@ -30,7 +30,9 @@ export const RES = {
   venda: 'Venda', antidoto: 'Antídoto', botiquin: 'Botiquín', flechas: 'Flechas', colmillo: 'Colmillo de Gorila',
   botella: 'Botella vacía', botellaAgua: 'Botella de agua', botellaVeneno: 'Botella de veneno',
   flechasFuego: 'Flechas de fuego', flechasVeneno: 'Flechas envenenadas',
+  vendaMomia: 'Venda de la Momia', pielYeti: 'Piel de Yeti', escama: 'Escama del Monstruo', ala: 'Ala de Murciélago',
 };
+export const TROPHIES = ['colmillo', 'vendaMomia', 'pielYeti', 'escama', 'ala'];
 
 // cost: recursos; out: lo que da; need: 'mesa' | 'hoguera' (estructura del campamento cercana)
 export const RECIPES = [
@@ -49,7 +51,10 @@ export const RECIPES = [
   { id: 'venda', n: 'Venda', d: 'Recupera 20 de vida y detiene el sangrado.', cost: { fibra: 3 }, give: { venda: 1 } },
   { id: 'antidoto', n: 'Antídoto', d: 'Cura el veneno.', cost: { hierba: 3, fruta: 1 }, give: { antidoto: 1 }, need: 'hoguera' },
   { id: 'cantimplora', n: 'Cantimplora', d: 'Guarda 3 tragos de agua. Se llena en el río o con lluvia.', cost: { piel: 1, liana: 1 }, item: 'cantimplora' },
-  { id: 'antorcha', n: 'Antorcha', d: 'Ilumina a tu alrededor y aleja a las panteras.', cost: { madera: 1, fibra: 2 }, item: 'antorcha' },
+  { id: 'turbante', n: 'Turbante', d: 'Desierto: te protege del calor del día.', cost: { fibra: 4, piel: 1 }, item: 'turbante' },
+  { id: 'abrigo', n: 'Abrigo de pieles', d: 'Montañas: te protege del frío.', cost: { piel: 4, fibra: 2 }, item: 'abrigo', need: 'mesa' },
+  { id: 'flotador', n: 'Flotador', d: 'Lagos: nadas sin gastar energía en aguas profundas.', cost: { madera: 3, liana: 3, piel: 1 }, item: 'flotador' },
+  { id: 'antorcha', n: 'Antorcha', d: 'Ilumina a tu alrededor (imprescindible en las Cuevas) y aleja a las fieras que acechan.', cost: { madera: 1, fibra: 2 }, item: 'antorcha' },
 ];
 
 export const STRUCTS = [
@@ -59,11 +64,29 @@ export const STRUCTS = [
   { id: 'empalizada', n: 'Empalizada', d: 'Ningún animal entra en el campamento.', cost: { madera: 14, liana: 5 } },
 ];
 
+// beh: thief (roba fruta) · aggr (ataca) · stalker (acecha) · terr (defiende su guarida) · prey (huye)
+// coin: moneda del territorio que suelta · model: cómo se dibuja
 export const CREATURES = {
-  mono: { n: 'Mono', hp: 18, dmg: 0, spd: 4.4, beh: 'thief', r: 0.45, drops: { carne: 1 }, jade: [1, 2], color: '#7a5233', face: '#d9b48a' },
-  monoFurioso: { n: 'Mono furioso', hp: 16, dmg: 5, spd: 5, beh: 'aggr', r: 0.45, drops: {}, jade: [0, 1], color: '#5b3a22', face: '#e08a6a', windup: 0.35, range: 1.5 },
-  pantera: { n: 'Pantera', hp: 45, dmg: 11, spd: 5.3, beh: 'stalker', r: 0.6, drops: { carne: 2, piel: 1 }, jade: [2, 4], color: '#1c1c22', windup: 0.5, range: 2 },
-  tigre: { n: 'Tigre', hp: 85, dmg: 16, spd: 4.7, beh: 'terr', r: 0.75, drops: { carne: 3, piel: 2 }, jade: [4, 6], color: '#d9822b', windup: 0.45, range: 2.3, bleed: true },
+  mono: { n: 'Mono', hp: 18, dmg: 0, spd: 4.4, beh: 'thief', r: 0.45, drops: { carne: 1 }, coin: [1, 2], color: '#7a5233', face: '#d9b48a', model: 'monkey', h: 0.9 },
+  monoFurioso: { n: 'Mono furioso', hp: 16, dmg: 5, spd: 5, beh: 'aggr', r: 0.45, drops: {}, coin: [0, 1], color: '#5b3a22', face: '#e08a6a', windup: 0.35, range: 1.5, model: 'monkey', sc: 1.05, h: 0.9 },
+  pantera: { n: 'Pantera', hp: 45, dmg: 11, spd: 5.3, beh: 'stalker', r: 0.6, drops: { carne: 2, piel: 1 }, coin: [2, 4], color: '#1c1c22', windup: 0.5, range: 2, model: 'cat', stealth: true, h: 1.1 },
+  tigre: { n: 'Tigre', hp: 85, dmg: 16, spd: 4.7, beh: 'terr', r: 0.75, drops: { carne: 3, piel: 2 }, coin: [4, 6], color: '#d9822b', windup: 0.45, range: 2.3, bleed: true, model: 'cat', h: 1.3 },
+  // Desierto
+  chacal: { n: 'Chacal', hp: 30, dmg: 7, spd: 5.8, beh: 'aggr', aggroR: 14, nightOnly: false, r: 0.5, drops: { carne: 1, piel: 1 }, coin: [1, 3], windup: 0.35, range: 1.6, model: 'quad', look: { base: '#c99a5a', belly: '#ecd6a8', sc: 0.85, ears: true, snout: true }, h: 0.9 },
+  serpiente: { n: 'Serpiente de arena', hp: 26, dmg: 9, spd: 4.2, beh: 'stalker', ambush: true, stealth: true, r: 0.4, drops: { carne: 1 }, coin: [2, 3], windup: 0.4, range: 1.6, poison: 8, model: 'snake', color: '#d8b070', h: 0.6 },
+  escorpion: { n: 'Escorpión gigante', hp: 90, dmg: 14, spd: 3.6, beh: 'terr', r: 0.85, drops: { carne: 2 }, coin: [5, 7], windup: 0.5, range: 2.2, poison: 10, model: 'bug', look: { color: '#5a3a22', legs: 8, tail: true, sc: 1.3, claws: true }, h: 1.0 },
+  // Montañas
+  cabra: { n: 'Cabra montés', hp: 26, dmg: 0, spd: 5.4, beh: 'prey', r: 0.5, drops: { carne: 2, piel: 1 }, coin: [1, 2], model: 'quad', look: { base: '#e8e2d4', belly: '#bfb5a0', sc: 0.9, horns: true }, h: 1.0 },
+  lobo: { n: 'Lobo', hp: 40, dmg: 10, spd: 5.6, beh: 'aggr', aggroR: 16, r: 0.55, drops: { carne: 2, piel: 1 }, coin: [2, 4], windup: 0.4, range: 1.8, model: 'quad', look: { base: '#6b7178', belly: '#c4c8cc', sc: 1.0, ears: true, snout: true }, h: 1.0 },
+  oso: { n: 'Oso pardo', hp: 120, dmg: 18, spd: 4.2, beh: 'terr', r: 0.9, drops: { carne: 4, piel: 3 }, coin: [5, 8], windup: 0.55, range: 2.4, bleed: true, model: 'quad', look: { base: '#5a3a24', belly: '#7a5638', sc: 1.5, ears: true, stocky: true }, h: 1.5 },
+  // Lagos
+  nutria: { n: 'Nutria', hp: 16, dmg: 0, spd: 4.8, beh: 'thief', r: 0.4, drops: { carne: 1, piel: 1 }, coin: [1, 2], model: 'quad', look: { base: '#6a4a30', belly: '#b08a60', sc: 0.6, low: true, ears: true }, h: 0.6 },
+  rana: { n: 'Rana venenosa', hp: 20, dmg: 6, spd: 4.6, beh: 'aggr', aggroR: 12, r: 0.45, drops: { carne: 1 }, coin: [1, 3], windup: 0.35, range: 1.6, poison: 7, model: 'frog', color: '#3fbf5a', spots: '#1a2a8a', h: 0.6 },
+  caiman: { n: 'Caimán', hp: 100, dmg: 17, spd: 4.0, beh: 'terr', r: 0.8, drops: { carne: 3, piel: 2 }, coin: [5, 7], windup: 0.5, range: 2.4, bleed: true, model: 'quad', look: { base: '#4a5a30', belly: '#9aa070', sc: 1.3, low: true, long: true, snout: true }, h: 0.8, water: true },
+  // Cuevas
+  murcielago: { n: 'Murciélago', hp: 14, dmg: 5, spd: 6.0, beh: 'aggr', aggroR: 16, r: 0.4, drops: {}, coin: [1, 2], windup: 0.3, range: 1.6, model: 'bat', color: '#3a2a3a', fly: 1.8, h: 0.6 },
+  arana: { n: 'Araña de cueva', hp: 34, dmg: 9, spd: 5.0, beh: 'stalker', ambush: true, stealth: true, r: 0.55, drops: { carne: 1 }, coin: [2, 4], windup: 0.45, range: 1.8, poison: 9, model: 'bug', look: { color: '#2a2230', legs: 8, sc: 1.0 }, h: 0.8 },
+  escarabajo: { n: 'Escarabajo de cristal', hp: 140, dmg: 15, spd: 3.4, beh: 'terr', r: 0.9, drops: { piedra: 3, obsidiana: 1 }, coin: [6, 9], windup: 0.55, range: 2.3, model: 'bug', look: { color: '#3a6a9a', legs: 6, sc: 1.5, shell: '#7ad0ff' }, h: 1.2 },
 };
 
 // Armaduras: def = daño que absorben; st = multiplicador de energía al rodar y saltar
@@ -80,7 +103,6 @@ export const UPGRADE2 = {
 };
 export const UPGRADE3_PRICE = 20;
 
-export const BOSS = { n: 'Gorila gigante', hp: 900, dmg: 22 };
 
 export const SHOP = [
   { id: 'botiquin', n: 'Botiquín', d: 'Recupera 50 de vida.', price: 8, give: { botiquin: 1 } },
@@ -91,7 +113,7 @@ export const SHOP = [
   { id: 'cantimplora', n: 'Cantimplora', d: 'Lleva agua contigo.', price: 6, item: 'cantimplora' },
   { id: 'botella', n: 'Botella vacía', d: 'Para agua o veneno.', price: 3, give: { botella: 1 } },
 ];
-export const SELL = [['madera', 4, 1], ['piedra', 4, 1], ['fibra', 4, 1], ['fruta', 3, 1], ['carne', 1, 1], ['piel', 1, 3], ['obsidiana', 1, 3]];
+export const SELL = [['madera', 4, 1], ['piedra', 4, 1], ['fibra', 4, 1], ['fruta', 3, 1], ['carne', 1, 1], ['piel', 1, 3], ['obsidiana', 1, 3], ['vendaMomia', 1, 25], ['pielYeti', 1, 25], ['escama', 1, 25], ['ala', 1, 25]];
 
 export const OBJECTIVES = [
   { t: 'Recoge madera y piedra', ok: g => g.stats.gathered >= 6 },
@@ -100,4 +122,5 @@ export const OBJECTIVES = [
   { t: 'Visita la estación de la Jungla', ok: g => g.stats.visited },
   { t: 'Fabrica o compra un arma', ok: g => g.P.weapons.length > 1 },
   { t: 'Derrota al Gorila gigante en las ruinas', ok: g => g.defeated },
+  { t: 'Tiende la vía al Desierto (Mercado › Vías)', ok: g => g.rails && g.rails.jungla },
 ];

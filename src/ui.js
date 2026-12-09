@@ -1,8 +1,10 @@
 // Interfaz: HUD, avisos, hojas (mochila, campamento, estación, pausa) y minimapa
 import { G, isNight } from './state.js';
 import { RES, RECIPES, STRUCTS, WEAPONS, SHOP, SELL, OBJECTIVES, CLASSES, STATION_POS, ARENA_POS, WORLD, ARMORS, UPGRADE2, UPGRADE3_PRICE, WEAPON_LVL } from './data.js';
-import { R, equip, cam, weaponLvl, weaponDmg, equipArmor, AMMO } from './player.js';
-import { craft, buildStruct, costOf, hasAll, needOk, owned, nearCamp, moveCampHere, cook, sleep, canSleepNow, upgradeAtBench, upgradeAtMerchant, poisonArrows } from './crafting.js';
+import { R, equip, cam, weaponLvl, weaponDmg, equipArmor, AMMO, money, addMoney, coinKey, coinLabel } from './player.js';
+import { craft, buildStruct, costOf, hasAll, needOk, owned, nearCamp, moveCampHere, cook, sleep, canSleepNow, upgradeAtBench, upgradeAtMerchant, poisonArrows, buildRail, exchange } from './crafting.js';
+import { BIOMES, BIOME_ORDER, BOSSES, COINS, biome, reachable, nextBiome, RAIL_COST, RAIL_PRICE, EXCHANGE, coinName } from './biomes.js';
+import { TROPHIES } from './data.js';
 import { useItem, drinkCanteen, drinkBottle, tempLabel, FOOD } from './survival.js';
 import { minimapCanvas } from './world.js';
 import { getTigerHomes } from './creatures.js';
@@ -10,10 +12,10 @@ import { save } from './save.js';
 import { resetInput } from './input.js';
 
 const $ = s => document.querySelector(s);
-let sheetFn = null, tab = {}, hudT = 0, miniT = 0, onQuit = null, onQuality = null;
+let sheetFn = null, tab = {}, hudT = 0, miniT = 0, onQuit = null, onQuality = null, onTravel = null;
 
 export function initUI(opts) {
-  onQuit = opts.onQuit; onQuality = opts.onQuality;
+  onQuit = opts.onQuit; onQuality = opts.onQuality; onTravel = opts.onTravel;
   $('#sheetWrap').addEventListener('pointerdown', e => { if (e.target.id === 'sheetWrap') closeSheet(); });
   $('#sheet').addEventListener('click', e => {
     const b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
@@ -35,6 +37,9 @@ export function initUI(opts) {
     if (a === 'cook') cook(v === 'all');
     if (a === 'sleep') { sleep(); }
     if (a === 'buy') buy(v);
+    if (a === 'rail') buildRail();
+    if (a === 'exchange') exchange(v);
+    if (a === 'travel') { closeSheet(); onTravel(v); return; }
     if (a === 'sell') sell(+v);
     if (a === 'quit') { closeSheet(); save(); onQuit(); return; }
     if (a === 'quality') { onQuality(); }
@@ -69,10 +74,13 @@ const row = (t, d, btn) => `<div class="row"><div><div class="t">${t}</div><div 
 export function openBag() { openSheet(bag); }
 function bag() {
   const P = G.P, [cur, tb] = tabs('bag', [['inv', 'Inventario'], ['craft', 'Fabricar'], ['equip', 'Equipo']]);
-  let h = head('Mochila', `${P.jade} de jade · Día ${G.day}`) + '<div class="sh-body">' + tb;
+  let h = head('Mochila', `${money()} de ${coinLabel()} · ${biome().n} · Día ${G.day}`) + '<div class="sh-body">' + tb;
   if (cur === 'inv') {
     h += '<div class="sec">Recursos</div><div class="grid2">';
-    for (const k of ['madera', 'piedra', 'liana', 'fibra', 'hierba', 'obsidiana', 'piel', 'colmillo', 'flechas', 'flechasFuego', 'flechasVeneno', 'botella']) h += `<div class="chip">${RES[k]}<b>${P.inv[k] || 0}</b></div>`;
+    for (const k of ['madera', 'piedra', 'liana', 'fibra', 'hierba', 'obsidiana', 'piel', 'flechas', 'flechasFuego', 'flechasVeneno', 'botella']) h += `<div class="chip">${RES[k]}<b>${P.inv[k] || 0}</b></div>`;
+    for (const k of TROPHIES) if (P.inv[k]) h += `<div class="chip">${RES[k]}<b>${P.inv[k]}</b></div>`;
+    h += '</div><div class="sec">Monedas</div><div class="grid2">';
+    for (const k in COINS) if (money(k) || k === coinKey()) h += `<div class="chip"><span><i class="coin" style="background:${COINS[k].c}"></i> ${coinName(k)}</span><b>${money(k)}</b></div>`;
     h += '</div><div class="sec">Comida y curas</div>';
     for (const k of ['asada', 'fruta', 'carne']) if (P.inv[k]) h += row(`${RES[k]} ×${P.inv[k]}`, `+${FOOD[k]} de comida${k === 'carne' ? ' · puede envenenar' : ''}`, `<button class="btn" data-a="use" data-v="${k}">Comer</button>`);
     for (const k of ['venda', 'antidoto', 'botiquin']) if (P.inv[k]) h += row(`${RES[k]} ×${P.inv[k]}`, { venda: '+20 vida, cura sangrado', antidoto: 'Cura veneno', botiquin: '+50 vida' }[k], `<button class="btn" data-a="use" data-v="${k}">Usar</button>`);
@@ -106,7 +114,8 @@ function bag() {
     if (!P.armors.length) h += '<p class="note">No tienes armaduras. Fabrícalas con la mesa de trabajo del campamento.</p>';
     for (const a of P.armors) { const A = ARMORS[a]; h += row(A.n, `−${Math.round(A.def * 100)} % de daño${A.st > 1 ? ` · rodar y saltar +${Math.round((A.st - 1) * 100)} % energía` : ''}`, P.armor === a ? '<button class="btn" data-a="armor" data-v="">Quitar</button>' : `<button class="btn" data-a="armor" data-v="${a}">Poner</button>`); }
     h += '<div class="sec">Herramientas y objetos</div><div class="grid2">';
-    const list = [['hacha', 'Hacha', P.tools.hacha], ['pico', 'Pico', P.tools.pico], ['cantimplora', 'Cantimplora', P.items.cantimplora], ['antorcha', 'Antorcha', P.items.antorcha]];
+    const list = [['hacha', 'Hacha', P.tools.hacha], ['pico', 'Pico', P.tools.pico], ['cantimplora', 'Cantimplora', P.items.cantimplora], ['antorcha', 'Antorcha', P.items.antorcha],
+      ['turbante', 'Turbante', P.items.turbante], ['abrigo', 'Abrigo de pieles', P.items.abrigo], ['flotador', 'Flotador', P.items.flotador]];
     for (const [, n, has] of list) h += `<div class="chip">${n}<b>${has ? '✓' : '—'}</b></div>`;
     const cl = CLASSES[P.cls];
     h += `</div><div class="sec">${cl.n}</div><p class="note">${cl.d}<br><b>${cl.skill}:</b> ${cl.sd}</p>`;
@@ -118,7 +127,7 @@ function bag() {
 export function openCamp() { openSheet(campSheet); }
 function campSheet() {
   const P = G.P, cp = G.camp.parts, [cur, tb] = tabs('camp', [['build', 'Construir'], ['cook', 'Cocina'], ['upg', 'Mejorar'], ['rest', 'Descanso']]);
-  let h = head('Campamento', 'Tu base nómada en la jungla') + '<div class="sh-body">' + tb;
+  let h = head('Campamento', `Tu base nómada en ${biome().art}`) + '<div class="sh-body">' + tb;
   if (cur === 'build') for (const s of STRUCTS) { const c = costOf(s.cost); h += row(s.n, `${s.d}${cp[s.id] ? '' : '<br>' + costTxt(c)}`, cp[s.id] ? '<span class="status" style="--c:#87ba6b">Construido</span>' : `<button class="btn" data-a="struct" data-v="${s.id}" ${hasAll(c) ? '' : 'disabled'}>Construir</button>`); }
   if (cur === 'cook') {
     if (!cp.hoguera) h += '<p class="note">Necesitas la hoguera.</p>';
@@ -129,7 +138,7 @@ function campSheet() {
   if (cur === 'upg') {
     if (!cp.mesa) h += '<p class="note">Construye la mesa de trabajo para mejorar tus armas.</p>';
     else {
-      h += '<p class="note">Nivel 2 aquí con materiales. El nivel 3 (máximo) se compra con jade en el mercado de la estación.</p>';
+      h += `<p class="note">Nivel 2 aquí con materiales. El nivel 3 (máximo) se compra en el mercado de la estación por ${UPGRADE3_PRICE} de ${coinLabel()}.</p>`;
       for (const w of P.weapons) {
         if (!UPGRADE2[w]) continue;
         const lv = weaponLvl(w), c = costOf(UPGRADE2[w]);
@@ -148,41 +157,67 @@ function campSheet() {
 
 /* Estación */
 export function openStation() { openSheet(station); }
+const shopList = () => [...SHOP, ...biome().shop];
 function buy(id) {
-  const it = SHOP.find(s => s.id === id), P = G.P;
-  if (P.jade < it.price) return;
+  const it = shopList().find(s => s.id === id), P = G.P;
+  if (money() < it.price) return;
   if (it.weapon && P.weapons.includes(it.weapon)) return;
   if (it.item && P.items[it.item]) return;
-  P.jade -= it.price;
+  addMoney(-it.price);
   if (it.give) for (const [k, v] of Object.entries(it.give)) P.inv[k] += v;
   if (it.weapon) { P.weapons.push(it.weapon); equip(it.weapon); }
   if (it.item) P.items[it.item] = true;
   toast(`Has comprado: ${it.n}`, 'good');
 }
-function sell(i) { const [k, n, price] = SELL[i], P = G.P; if (P.inv[k] < n) return; P.inv[k] -= n; P.jade += price; }
+function sell(i) { const [k, n, price] = SELL[i], P = G.P; if ((P.inv[k] || 0) < n) return; P.inv[k] -= n; addMoney(price); }
 function station() {
-  const P = G.P, [cur, tb] = tabs('station', [['buy', 'Comprar'], ['sell', 'Vender'], ['upg', 'Mejorar'], ['rail', 'Vías']]);
-  let h = head('Estación de la Jungla', `Tienes <b style="color:#4fbf7a">${P.jade} de jade</b>`) + '<div class="sh-body">' + tb;
-  if (cur === 'buy') for (const it of SHOP) {
+  const P = G.P, B = biome(), cn = coinLabel(), cc = COINS[B.coin].c;
+  const [cur, tb] = tabs('station', [['buy', 'Comprar'], ['sell', 'Vender'], ['upg', 'Mejorar'], ['cambio', 'Cambio'], ['rail', 'Vías']]);
+  let h = head(`Estación de ${B.art}`, `Tienes <b style="color:${cc}">${money()} de ${cn}</b>`) + '<div class="sh-body">' + tb;
+  if (cur === 'buy') for (const it of shopList()) {
     const has = (it.weapon && P.weapons.includes(it.weapon)) || (it.item && P.items[it.item]);
-    h += row(it.n, it.d, has ? '<span class="status" style="--c:#87ba6b">Tienes</span>' : `<button class="btn" data-a="buy" data-v="${it.id}" ${P.jade >= it.price ? '' : 'disabled'}>${it.price} jade</button>`);
+    h += row(it.n, it.d, has ? '<span class="status" style="--c:#87ba6b">Tienes</span>' : `<button class="btn" data-a="buy" data-v="${it.id}" ${money() >= it.price ? '' : 'disabled'}>${it.price} ${cn}</button>`);
   }
-  if (cur === 'sell') SELL.forEach(([k, n, p], i) => { h += row(`${n} × ${RES[k]}`, `Tienes ${P.inv[k]}`, `<button class="btn" data-a="sell" data-v="${i}" ${P.inv[k] >= n ? '' : 'disabled'}>+${p} jade</button>`); });
+  if (cur === 'sell') SELL.forEach(([k, n, p], i) => { if (TROPHIES.includes(k) && !P.inv[k]) return; h += row(`${n} × ${RES[k]}`, `Tienes ${P.inv[k] || 0}`, `<button class="btn" data-a="sell" data-v="${i}" ${(P.inv[k] || 0) >= n ? '' : 'disabled'}>+${p} ${cn}</button>`); });
   if (cur === 'upg') {
-    h += `<p class="note">El herrero del mercado lleva tus armas de nivel 2 al nivel 3 (máximo) por ${UPGRADE3_PRICE} de jade. El nivel 2 se hace en la mesa de tu campamento.</p>`;
+    h += `<p class="note">El herrero del mercado lleva tus armas de nivel 2 al nivel 3 (máximo) por ${UPGRADE3_PRICE} de ${cn}. El nivel 2 se hace en la mesa de tu campamento.</p>`;
     for (const w of P.weapons) {
       if (!UPGRADE2[w]) continue;
       const lv = weaponLvl(w);
       h += row(`${WEAPONS[w].n} · nv ${lv}`, lv === 2 ? `Daño ${Math.round(weaponDmg(w))} → ${Math.round(WEAPONS[w].dmg * WEAPON_LVL[3])}` : lv === 1 ? 'Primero mejórala a nivel 2 en la mesa de trabajo.' : 'Nivel máximo.',
-        lv === 2 ? `<button class="btn" data-a="upg3" data-v="${w}" ${P.jade >= UPGRADE3_PRICE ? '' : 'disabled'}>${UPGRADE3_PRICE} jade</button>` : `<span class="status" style="--c:${lv === 3 ? '#87ba6b' : '#8a96a0'}">Nv ${lv}</span>`);
+        lv === 2 ? `<button class="btn" data-a="upg3" data-v="${w}" ${money() >= UPGRADE3_PRICE ? '' : 'disabled'}>${UPGRADE3_PRICE} ${cn}</button>` : `<span class="status" style="--c:${lv === 3 ? '#87ba6b' : '#8a96a0'}">Nv ${lv}</span>`);
     }
   }
-  if (cur === 'rail') {
-    h += `<p class="note">Desde aquí partirán las vías hacia los otros cuatro territorios: Desierto, Montañas, Lagos y Cuevas.</p>`;
-    h += G.defeated ? `<p class="note"><span class="status" style="--c:#87ba6b">Gorila gigante derrotado</span><br><br>La estación está lista para tender vías. Los demás territorios llegarán en las próximas versiones del juego.</p>`
-      : `<p class="note"><span class="status">El Gorila gigante bloquea la línea</span><br><br>Derrota al guardián de las ruinas (al otro lado del río) para poder construir vías.</p>`;
+  if (cur === 'cambio') {
+    const [give, get] = EXCHANGE;
+    h += `<p class="note">Aquí se paga con ${cn}. El cambista te da ${get} de ${cn} por cada ${give} de otra moneda.</p>`;
+    let any = false;
+    for (const k in COINS) {
+      if (k === B.coin) continue;
+      if (!money(k)) continue; any = true;
+      h += row(`${coinName(k)[0].toUpperCase() + coinName(k).slice(1)}: tienes ${money(k)}`, `${give} de ${coinName(k)} → ${get} de ${cn}`, `<button class="btn" data-a="exchange" data-v="${k}" ${money(k) >= give ? '' : 'disabled'}>Cambiar</button>`);
+    }
+    if (!any) h += '<p class="note">No tienes monedas de otros territorios.</p>';
   }
+  if (cur === 'rail') h += railTab();
   return h + '</div>';
+}
+function railTab() {
+  const B = biome(), reach = reachable(), nx = nextBiome(G.biome), boss = BOSSES[B.boss];
+  let h = '<div class="sec">Viajar en tren</div>';
+  BIOME_ORDER.forEach(id => {
+    const b = BIOMES[id], here = id === G.biome, ok = reach.includes(id);
+    const d = here ? 'Estás aquí.' : ok ? `Guardián: ${BOSSES[b.boss].n}${G.bosses[id] ? ' (vencido)' : ''} · moneda: ${coinName(b.coin)}` : 'Sin vía todavía.';
+    h += row(b.n, d, here ? '<span class="status" style="--c:#e2a440">Aquí</span>' : ok ? `<button class="btn solid" data-a="travel" data-v="${id}">Viajar</button>` : '<span class="status" style="--c:#8a96a0">Cerrado</span>');
+  });
+  if (nx) {
+    h += `<div class="sec">Vía hacia ${BIOMES[nx].art}</div>`;
+    if (G.rails[G.biome]) h += '<p class="note"><span class="status" style="--c:#87ba6b">Vía construida</span></p>';
+    else if (!G.defeated) h += `<p class="note"><span class="status">${boss.n} bloquea la línea</span><br><br>Derrota al guardián de este territorio (marcado en rojo en el minimapa) para poder tender la vía.</p>`;
+    else { const c = costOf(RAIL_COST); h += row(`Tender la vía a ${BIOMES[nx].n}`, `${costTxt(c)} · <span class="${money() >= RAIL_PRICE ? 'ok' : 'no'}">${RAIL_PRICE} ${coinLabel()} (${money()})</span>`, `<button class="btn solid" data-a="rail" ${hasAll(c) && money() >= RAIL_PRICE ? '' : 'disabled'}>Construir</button>`); }
+  } else h += `<p class="note">Las Cuevas son el final de la línea.${G.defeated ? ' ¡Has unido los cinco territorios con el tren y vencido a sus guardianes!' : ''}</p>`;
+  h += '<p class="note">Tu campamento de cada territorio se queda donde lo dejaste. Al viajar llegas a la estación del destino.</p>';
+  return h;
 }
 
 /* Pausa */
@@ -200,6 +235,18 @@ function pause() {
     <div class="m-actions" style="margin-top:12px"><button class="big" data-a="resume">Seguir jugando</button><button class="big alt" data-a="quit">Guardar y salir al menú</button></div></div>`;
 }
 
+/* ---------------- Objetivos de cada territorio ---------------- */
+const HAZARD_OBJ = { calor: ['Consigue un turbante contra el calor', g => g.P.items.turbante], frio: ['Consigue un abrigo de pieles contra el frío', g => g.P.items.abrigo], agua: ['Consigue un flotador para nadar', g => g.P.items.flotador], oscuridad: ['Lleva una antorcha para ver en la oscuridad', g => g.P.items.antorcha] };
+function objectives() {
+  const B = biome(); if (G.biome === 'jungla') return OBJECTIVES;
+  const nx = nextBiome(G.biome), bn = BOSSES[B.boss].n, list = [];
+  if (B.hazard) list.push({ t: HAZARD_OBJ[B.hazard][0], ok: HAZARD_OBJ[B.hazard][1] });
+  list.push({ t: `Monta tu campamento en ${B.art}`, ok: g => !!g.camp });
+  list.push({ t: `Derrota ${bn === 'Momia gigante' ? 'a la' : 'al'} ${bn} (punto rojo del minimapa)`, ok: g => g.defeated });
+  if (nx) list.push({ t: `Tiende la vía a ${BIOMES[nx].art} (Mercado › Vías)`, ok: g => g.rails[g.biome] });
+  return list;
+}
+
 /* ---------------- HUD ---------------- */
 const bar = (id, v, max) => { $(id).style.width = Math.max(0, v / max * 100) + '%'; };
 export function updateHud(dt) {
@@ -211,14 +258,14 @@ export function updateHud(dt) {
     bar('#stI', P.stamina, 100);
     bar('#foodI', P.hunger, 100); bar('#waterI', P.thirst, 100);
     $('#tempI').style.left = `calc(${P.temp}% - 1px)`; $('#tempv').textContent = tempLabel(P.temp) + (P.wet > 5 ? ' · empapado' : '');
-    $('#jade').textContent = P.jade;
+    $('#jade').textContent = money(); $('#hudCoin').style.background = COINS[coinKey()].c;
     const hour = Math.floor(G.time * 24), min = Math.floor((G.time * 24 % 1) * 60);
     $('#clock').textContent = `Día ${G.day} · ${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}${G.weather.rain > 0.4 ? ' · lluvia' : ''}`;
     const st = []; if (P.status.veneno > 0) st.push('<span class="st poison">Veneno</span>'); if (P.status.sangrado > 0) st.push('<span class="st bleed">Sangrado</span>');
     if (R.sprintT > 0) st.push('<span class="st buff">Esprint</span>'); if (R.doubleT > 0) st.push('<span class="st buff">Doble cosecha</span>'); if (R.powerHit) st.push('<span class="st buff">Golpe certero</span>');
     $('#statuses').innerHTML = st.join('');
-    const obj = OBJECTIVES.find(o => !o.ok(G));
-    $('#objective').innerHTML = obj ? `<b>Objetivo</b><br>${obj.t}` : '<b>¡Jungla completada!</b><br>Pronto, nuevos territorios';
+    const obj = objectives().find(o => !o.ok(G));
+    $('#objective').innerHTML = obj ? `<b>Objetivo</b><br>${obj.t}` : `<b>¡${biome().n} completado!</b><br>${nextBiome(G.biome) ? 'Viaja en tren al siguiente territorio' : 'Has conquistado la Tierra de Monstruos'}`;
     $('#btnAct').textContent = R.ctx ? R.ctx.label : '—'; $('#btnAct').classList.toggle('dim', !R.ctx || !R.ctx.type);
     $('#btnSkill').style.setProperty('--cd', Math.max(0, R.skillCd / 25));
     $('#btnLock').classList.toggle('on', !!R.lock);

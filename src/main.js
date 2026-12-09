@@ -12,6 +12,7 @@ import { initSky, updateSurvival } from './survival.js';
 import { rebuildCamp, updateCamp } from './crafting.js';
 import { initUI, updateHud, toast, openPause, sheetOpen } from './ui.js';
 import { save, loadSave, loadLook, saveLook } from './save.js';
+import { BIOMES, biome } from './biomes.js';
 
 const $ = s => document.querySelector(s);
 const canvas = $('#game');
@@ -30,31 +31,48 @@ function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.asp
 addEventListener('resize', resize);
 
 /* ---------------- Mundo ---------------- */
-let worldSeed = null;
+let worldSeed = null, worldBiome = null;
+// Construye el mapa del territorio actual (G.biome). Si ya había otro, recarga la página para liberar memoria.
 function ensureWorld(seed) {
-  if (worldSeed === seed) return;
-  if (worldSeed !== null) { location.reload(); return; } // nuevo mundo: recargar para liberar memoria
-  worldSeed = seed; G.seed = seed;
-  buildWorld(scene, seed); initSky(scene); initCreatures(seed);
+  if (worldSeed === seed && worldBiome === G.biome) return true;
+  if (worldSeed !== null) { location.reload(); return false; }
+  worldSeed = seed; worldBiome = G.biome; G.seed = seed;
+  buildWorld(scene, seed, G.biome); initSky(scene); initCreatures(seed);
+  return true;
+}
+// Viajar en tren: se guarda la partida en el destino y se recarga la página
+function travelTo(id) {
+  if (!BIOMES[id] || id === G.biome) return;
+  save();
+  G.camps[G.biome] = G.camp; G.bosses[G.biome] = G.defeated;
+  G.biome = id; G.camp = G.camps[id] || null; G.defeated = !!G.bosses[id];
+  G.P.x = STATION_POS.x + 2; G.P.z = STATION_POS.z + 6; G.P.y = 0;
+  G.stats.arrived = id; save();
+  try { sessionStorage.setItem('tdm3d-travel', BIOMES[id].art); } catch (e) { }
+  location.reload();
 }
 
 function startNew() {
   const seed = (Math.random() * 1e9) | 0;
-  if (worldSeed !== null && worldSeed !== seed) { try { sessionStorage.setItem('tdm3d-new', JSON.stringify(G.look)); } catch (e) { } location.reload(); return; }
+  if (worldSeed !== null && (worldSeed !== seed || G.biome !== 'jungla')) { try { sessionStorage.setItem('tdm3d-new', JSON.stringify(G.look)); } catch (e) { } location.reload(); return; }
+  G.biome = 'jungla';
   ensureWorld(seed);
   G.P = newPlayer(G.look, { x: STATION_POS.x + 2, z: STATION_POS.z + 6 });
-  Object.assign(G, { camp: null, time: 0.3, day: 1, weather: { rain: 0, target: 0, t: 120 }, defeated: false, stats: { gathered: 0, visited: false, kills: 0 }, camMode: 'third' });
+  Object.assign(G, { camp: null, camps: {}, bosses: {}, rails: {}, time: 0.3, day: 1, weather: { rain: 0, target: 0, t: 120 }, defeated: false, stats: { gathered: 0, visited: false, kills: 0 }, camMode: 'third' });
   begin();
-  toast('Bienvenido a la Jungla. Habla con el mercader de la estación o empieza a recolectar.', '', 6);
+  toast(BIOMES.jungla.welcome, '', 6);
   setTimeout(() => toast('Mantén Acción junto a árboles y rocas para recoger recursos.', '', 6), 4000);
   save();
 }
-function startContinue() {
+function startContinue(travelled = false) {
   const s = loadSave(); if (!s) return startNew();
-  ensureWorld(s.seed);
-  Object.assign(G, { P: s.P, camp: s.camp, time: s.time, day: s.day, weather: s.weather, defeated: s.defeated, stats: s.stats, camMode: s.camMode || 'third' });
+  G.biome = s.biome;
+  if (!ensureWorld(s.seed)) return;
+  Object.assign(G, { P: s.P, camps: s.camps || {}, bosses: s.bosses || {}, rails: s.rails || {}, time: s.time, day: s.day, weather: s.weather, stats: s.stats, camMode: s.camMode || 'third' });
+  G.camp = G.camps[G.biome] || null; G.defeated = !!G.bosses[G.biome];
   begin();
-  toast(`Continúas en el día ${G.day}.`, 'good');
+  if (travelled) { toast(`Llegas en tren a ${biome().art}.`, 'good', 4); setTimeout(() => toast(biome().welcome, '', 7), 2500); }
+  else toast(`Continúas en el día ${G.day} · ${biome().n}.`, 'good');
 }
 function begin() {
   clearCreatures(); clearCombat(); resetInput();
@@ -138,7 +156,7 @@ function initMenu() {
   });
   $('#nameIn').addEventListener('input', e => { G.look.name = e.target.value.trim() || 'Explorador'; saveLook(G.look); });
   $('#btnNew').addEventListener('click', () => { if (loadSave() && !confirm('¿Empezar una partida nueva? Se perderá la actual.')) return; startNew(); });
-  $('#btnCont').addEventListener('click', startContinue);
+  $('#btnCont').addEventListener('click', () => startContinue());
   refreshMenu();
 }
 
@@ -166,13 +184,15 @@ function frame(now) {
 
 /* ---------------- Inicio ---------------- */
 initInput(canvas); initMenu();
-initUI({ onQuit: quitToMenu, onQuality: () => { G.quality = G.quality === 'high' ? 'low' : 'high'; try { localStorage.setItem('tdm3d-quality', G.quality); } catch (e) { } applyQuality(); } });
+initUI({ onQuit: quitToMenu, onTravel: travelTo, onQuality: () => { G.quality = G.quality === 'high' ? 'low' : 'high'; try { localStorage.setItem('tdm3d-quality', G.quality); } catch (e) { } applyQuality(); } });
 resize();
 // mundo de fondo para el menú (o partida nueva tras recargar)
-let pendingNew = null; try { pendingNew = JSON.parse(sessionStorage.getItem('tdm3d-new') || 'null'); sessionStorage.removeItem('tdm3d-new'); } catch (e) { }
+let pendingNew = null, travelling = null;
+try { pendingNew = JSON.parse(sessionStorage.getItem('tdm3d-new') || 'null'); sessionStorage.removeItem('tdm3d-new'); travelling = sessionStorage.getItem('tdm3d-travel'); sessionStorage.removeItem('tdm3d-travel'); } catch (e) { }
 const s0 = loadSave();
 if (pendingNew) { Object.assign(G.look, pendingNew); startNew(); }
-else { ensureWorld(s0 ? s0.seed : 12345); applyQuality(); }
+else if (travelling && s0) startContinue(true);
+else { G.biome = s0 ? s0.biome : 'jungla'; ensureWorld(s0 ? s0.seed : 12345); applyQuality(); }
 requestAnimationFrame(frame);
 $('#loading').hidden = true;
 window.__tdm = { G, R: (await import('./player.js')).R }; // ayuda de depuración

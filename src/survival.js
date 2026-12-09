@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { G, isNight } from './state.js';
 import { DAY_LEN, CLASSES } from './data.js';
+import { biome } from './biomes.js';
 import { waterDepth } from './world.js';
 import { hurtPlayer, floatText, playerDied } from './combat.js';
 import { toast } from './ui.js';
@@ -42,7 +43,10 @@ function buildCartoonSky(scene) {
 let warnT = 0;
 
 export function initSky(scene) {
-  hemi = new THREE.HemisphereLight(0xcfe8ff, 0x2d4a22, 0.9); scene.add(hemi);
+  const B = biome(), sk = B.sky;
+  fogDay.set(sk.fogDay); fogNight.set(sk.fogNight); fogRain.set(sk.fogRain); skyDay.set(sk.skyDay); skyNight.set(sk.skyNight); skyRain.set(sk.skyRain);
+  if (B.terrain === 'desierto') fogDusk.set('#e89a5a');
+  hemi = new THREE.HemisphereLight(B.dark ? 0x8a70c0 : 0xcfe8ff, B.hemiGround, 0.9); scene.add(hemi);
   sun = new THREE.DirectionalLight(0xfff1d6, 1.6); sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024); const sc = sun.shadow.camera; sc.left = sc.bottom = -30; sc.right = sc.top = 30; sc.near = 1; sc.far = 120;
   sun.shadow.bias = -0.0015; scene.add(sun); scene.add(sun.target);
@@ -52,12 +56,23 @@ export function initSky(scene) {
   const N = 900; rainPos = new Float32Array(N * 6);
   for (let i = 0; i < N; i++) { const x = rnd(-25, 25), y = rnd(0, 22), z = rnd(-25, 25); rainPos.set([x, y, z, x + 0.05, y - 0.7, z], i * 6); }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
-  rain = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xbfd8e6, transparent: true, opacity: 0.5 }));
+  const wx = B.weather || {};
+  rain = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: wx.sand ? 0xe0c080 : wx.snow ? 0xffffff : 0xbfd8e6, transparent: true, opacity: 0.5 }));
   rain.frustumCulled = false; scene.add(rain);
+  rain.userData.fall = wx.sand ? 6 : wx.snow ? 5 : 26; rain.userData.side = wx.sand ? 22 : wx.snow ? 1.5 : 0;
+  if (B.dark) { clouds.visible = false; sunDisc.visible = moonDisc.visible = false; }
 }
 
 function updateSky(dt) {
-  const P = G.P, t = G.time, w = G.weather;
+  const P = G.P, t = G.time, w = G.weather, B = biome();
+  if (B.dark) { // Cuevas: siempre oscuro; la antorcha deja ver más lejos
+    const torch = P.items.antorcha;
+    sun.intensity = 0.12; hemi.intensity = 0.34; sun.position.set(P.x + 10, P.y + 40, P.z + 10); sun.target.position.set(P.x, P.y, P.z);
+    G.scene.fog.color.copy(fogDay); G.scene.background.copy(fogDay);
+    G.scene.fog.near = torch ? 8 : 3; G.scene.fog.far = torch ? 46 : 20;
+    dome.position.copy(G.camera.position); dome.material.uniforms.horizon.value.copy(fogDay); dome.material.uniforms.top.value.copy(skyDay);
+    rain.visible = false; return;
+  }
   const ang = (t - 0.25) * Math.PI * 2; // 0 al amanecer, PI/2 al mediodía
   const elev = Math.sin(ang), day = clamp(elev * 3 + 0.3, 0, 1);
   sun.position.set(P.x + Math.cos(ang) * 50, P.y + Math.max(8, elev * 60), P.z + 25);
@@ -84,7 +99,9 @@ function updateSky(dt) {
   if (rain.visible) {
     const cam = G.camera.position; rain.position.set(cam.x, cam.y - 10, cam.z);
     for (let i = 0; i < rainPos.length; i += 6) {
-      rainPos[i + 1] -= 26 * dt; rainPos[i + 4] -= 26 * dt;
+      const f = rain.userData.fall, sd = rain.userData.side;
+      rainPos[i + 1] -= f * dt; rainPos[i + 4] -= f * dt;
+      if (sd) { rainPos[i] += sd * dt; rainPos[i + 3] += sd * dt; if (rainPos[i] > 25) { rainPos[i] -= 50; rainPos[i + 3] -= 50; } }
       if (rainPos[i + 1] < 0) { rainPos[i + 1] += 22; rainPos[i + 4] += 22; }
     }
     rain.geometry.attributes.position.needsUpdate = true;
@@ -92,12 +109,13 @@ function updateSky(dt) {
 }
 
 function updateWeather(dt) {
-  const w = G.weather; w.t -= dt;
+  const w = G.weather, wx = biome().weather; w.t -= dt;
+  if (!wx) { w.target = 0; w.rain = 0; return; }
   if (w.t <= 0) {
     const raining = w.target > 0.5;
-    w.target = raining ? 0 : (Math.random() < 0.45 ? 1 : 0);
+    w.target = raining ? 0 : (Math.random() < wx.chance ? 1 : 0);
     w.t = w.target ? rnd(50, 90) : rnd(80, 160);
-    if (w.target && !raining) toast('Se acerca una tormenta tropical. Busca refugio o una hoguera.', '', 4);
+    if (w.target && !raining) toast(wx.msg, '', 4);
   }
   w.rain += (w.target - w.rain) * Math.min(1, dt * 0.15);
 }
@@ -106,22 +124,26 @@ export const inCampFire = () => G.camp && G.camp.parts.hoguera && Math.hypot(G.P
 export const underRoof = () => G.camp && G.camp.parts.refugio && Math.hypot(G.P.x - G.camp.x, G.P.z - G.camp.z) < 5;
 
 function updateNeeds(dt) {
-  const P = G.P, cl = CLASSES[P.cls], w = G.weather;
+  const P = G.P, cl = CLASSES[P.cls], w = G.weather, B = biome(), wx = B.weather || {};
   const fire = inCampFire(), roof = underRoof();
-  // mojado
-  if ((w.rain > 0.4 && !roof) || waterDepth(P.x, P.z) > 0.4) P.wet = Math.min(30, P.wet + dt * 3);
-  else P.wet = Math.max(0, P.wet - dt * (fire ? 6 : 1));
-  // temperatura corporal (50 = cómoda)
-  const elev = Math.sin((G.time - 0.25) * Math.PI * 2);
-  let target = 50 + elev * 20 - (roof ? 0 : w.rain * 14) - Math.min(14, P.wet * 0.6);
+  // mojado (la arena y la nieve no mojan como la lluvia)
+  const wetRain = !wx.sand ? w.rain * (wx.snow ? 0.5 : 1) : 0;
+  if ((wetRain > 0.4 && !roof) || waterDepth(P.x, P.z) > 0.4) P.wet = Math.min(30, P.wet + dt * 3);
+  else P.wet = Math.max(0, P.wet - dt * (fire ? 6 : B.hazard === 'calor' ? 3 : 1));
+  // temperatura corporal (50 = cómoda); cada territorio tiene su clima
+  const elev = B.dark ? 0 : Math.sin((G.time - 0.25) * Math.PI * 2);
+  let target = 50 + B.clim.off + elev * B.clim.amp - (roof ? 0 : wx.sand ? -6 * w.rain : w.rain * 14) - Math.min(14, P.wet * 0.6);
+  if (target > 50) { if (P.items.turbante) target = 50 + (target - 50) * 0.4; if (roof) target = Math.min(target, 60); }
+  if (target < 50 && P.items.abrigo) target = Math.min(50, target + 24);
+  if (P.items.antorcha && B.hazard === 'frio' && (isNight() || w.rain > 0.5)) target += 4;
   if (fire) target = Math.max(target, 55);
   P.temp += (target - P.temp) * Math.min(1, dt * 0.08);
   // necesidades
   const hot = P.temp > 66 ? 1.6 : 1;
   P.hunger = Math.max(0, P.hunger - dt * 0.2 * cl.need);
-  P.thirst = Math.max(0, P.thirst - dt * 0.3 * cl.need * hot * (w.rain > 0.5 ? 0.5 : 1));
+  P.thirst = Math.max(0, P.thirst - dt * 0.3 * cl.need * hot * (w.rain > 0.5 && !wx.sand ? 0.5 : 1));
   // llenar cantimplora con la lluvia
-  if (P.items.cantimplora && w.rain > 0.6 && P.water < 3) { P.waterRain = (P.waterRain || 0) + dt; if (P.waterRain > 8) { P.waterRain = 0; P.water++; floatText(P, '+1 trago (lluvia)', 'good'); } }
+  if (P.items.cantimplora && w.rain > 0.6 && !wx.sand && !wx.snow && P.water < 3) { P.waterRain = (P.waterRain || 0) + dt; if (P.waterRain > 8) { P.waterRain = 0; P.water++; floatText(P, '+1 trago (lluvia)', 'good'); } }
   // daño y regeneración
   let dmg = 0;
   if (P.hunger <= 0) dmg += 1;
@@ -135,17 +157,19 @@ function updateNeeds(dt) {
   // avisos
   warnT -= dt;
   if (warnT <= 0) {
-    if (P.thirst < 20) { toast('Tienes mucha sed. Bebe del río o de tu cantimplora.', 'bad'); warnT = 25; }
+    if (P.thirst < 20) { toast(B.hazard === 'calor' ? 'Tienes mucha sed. Busca un oasis o bebe de tu cantimplora.' : 'Tienes mucha sed. Bebe del río o de tu cantimplora.', 'bad'); warnT = 25; }
     else if (P.hunger < 20) { toast('Tienes hambre. Come fruta o carne asada.', 'bad'); warnT = 25; }
-    else if (P.temp < 30) { toast('Estás helado y empapado. Acércate a una hoguera.', 'bad'); warnT = 25; }
+    else if (P.temp < 30) { toast(B.hazard === 'frio' ? 'Te estás congelando. Haz una hoguera o ponte un abrigo de pieles.' : 'Estás helado y empapado. Acércate a una hoguera.', 'bad'); warnT = 25; }
+    else if (P.temp > 74) { toast('¡Golpe de calor! Ponte un turbante, refúgiate a la sombra del campamento o bebe mucho.', 'bad'); warnT = 25; }
   }
 }
 
 export function updateSurvival(dt) {
   const before = G.time;
   G.time += dt / DAY_LEN; if (G.time >= 1) { G.time -= 1; G.day++; }
-  if (before < 0.77 && G.time >= 0.77) toast('Cae la noche. Las panteras salen a cazar…', 'bad', 4);
-  if (before < 0.25 && G.time >= 0.25) toast(`Amanece el día ${G.day}.`, 'good');
+  const B = biome();
+  if (before < 0.77 && G.time >= 0.77 && B.night) toast(B.night, 'bad', 4);
+  if (before < 0.25 && G.time >= 0.25 && !B.dark) toast(`Amanece el día ${G.day}.`, 'good');
   updateWeather(dt); updateNeeds(dt); updateSky(dt);
 }
 
@@ -156,7 +180,7 @@ export function drink() {
   P.thirst = Math.min(100, P.thirst + 30);
   if (P.items.cantimplora && P.water < 3) { P.water = 3; toast('Bebes y llenas la cantimplora (3 tragos).', 'good'); }
   else floatText(P, '+30 sed', 'good');
-  if (Math.random() < 0.08 && P.cls !== 'superviviente') { P.status.veneno = Math.max(P.status.veneno, 8); toast('El agua del río no estaba limpia… estás envenenado.', 'bad'); }
+  if (Math.random() < 0.08 && P.cls !== 'superviviente') { P.status.veneno = Math.max(P.status.veneno, 8); toast('El agua no estaba limpia… estás envenenado.', 'bad'); }
 }
 export function drinkCanteen() {
   const P = G.P; if (P.water <= 0) { toast('La cantimplora está vacía.', 'bad'); return; }

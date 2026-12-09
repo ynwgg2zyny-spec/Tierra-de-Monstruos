@@ -8,8 +8,12 @@ export const G = {
   P: null,               // jugador
   creatures: [],
   boss: null,
-  defeated: false,
-  camp: null,            // {x,z,parts:{hoguera,refugio,mesa,empalizada}}
+  biome: 'jungla',       // territorio actual (cada uno es un mapa propio)
+  defeated: false,       // jefe del territorio actual vencido (copia de bosses[biome])
+  bosses: {},            // jefes vencidos por territorio
+  rails: {},             // vías construidas: rails[a] = a está unido al siguiente territorio
+  camp: null,            // campamento del territorio actual {x,z,parts:{hoguera,refugio,mesa,empalizada}}
+  camps: {},             // campamentos guardados por territorio
   time: 0.3,             // 0 medianoche, .25 amanecer, .5 mediodía, .75 atardecer
   day: 1,
   weather: { rain: 0, target: 0, t: 90 },

@@ -2,10 +2,11 @@
 import * as THREE from 'three';
 import { G, isNight } from './state.js';
 import { RECIPES, STRUCTS, STATION_POS, ARENA_POS, UPGRADE2, UPGRADE3_PRICE, WEAPONS } from './data.js';
-import { heightAt, isWater, nearby, destroyObject } from './world.js';
+import { heightAt, isWater, isWall, nearby, destroyObject } from './world.js';
+import { BIOMES, nextBiome, RAIL_COST, RAIL_PRICE, EXCHANGE } from './biomes.js';
 import { mat } from './models.js';
 import { addOutline, OUTLINE } from './toon.js';
-import { equip, equipArmor, weaponLvl, refreshWeapon } from './player.js';
+import { equip, equipArmor, weaponLvl, refreshWeapon, money, addMoney, coinKey } from './player.js';
 import { toast } from './ui.js';
 import { save } from './save.js';
 
@@ -37,6 +38,22 @@ export function craft(id) {
   return true;
 }
 
+/* ---------------- Vías de tren ---------------- */
+// Tender la vía desde este territorio al siguiente: hay que haber vencido a su jefe
+export function buildRail() {
+  const nx = nextBiome(G.biome); if (!nx || G.rails[G.biome]) return false;
+  const c = costOf(RAIL_COST);
+  if (!G.defeated || !hasAll(c) || money() < RAIL_PRICE) return false;
+  pay(c); addMoney(-RAIL_PRICE); G.rails[G.biome] = true;
+  toast(`¡Vía terminada! Ya puedes viajar en tren a ${BIOMES[nx].art}.`, 'good', 6); save(); return true;
+}
+// Cambiar otra moneda por la de aquí (con comisión)
+export function exchange(k) {
+  const [give, get] = EXCHANGE;
+  if (k === coinKey() || money(k) < give) return;
+  addMoney(-give, k); addMoney(get);
+}
+
 /* ---------------- Mejora de armas ---------------- */
 // Nivel 2: en la mesa de trabajo con materiales
 export function upgradeAtBench(id) {
@@ -45,11 +62,11 @@ export function upgradeAtBench(id) {
   pay(c); P.wlvl[id] = 2; if (P.weapon === id) refreshWeapon();
   toast(`${WEAPONS[id].n} mejorada a nivel 2.`, 'good'); save(); return true;
 }
-// Nivel 3: en el mercado, pagando jade
+// Nivel 3: en el mercado, pagando con la moneda del territorio
 export function upgradeAtMerchant(id) {
   const P = G.P;
-  if (weaponLvl(id) !== 2 || P.jade < UPGRADE3_PRICE) return false;
-  P.jade -= UPGRADE3_PRICE; P.wlvl[id] = 3; if (P.weapon === id) refreshWeapon();
+  if (weaponLvl(id) !== 2 || money() < UPGRADE3_PRICE) return false;
+  addMoney(-UPGRADE3_PRICE); P.wlvl[id] = 3; if (P.weapon === id) refreshWeapon();
   toast(`${WEAPONS[id].n} mejorada a nivel 3 (máximo).`, 'good'); save(); return true;
 }
 // Untar flechas con una botella de veneno: hasta 6 flechas normales pasan a envenenadas
@@ -64,8 +81,9 @@ export function poisonArrows() {
 export function canPlaceCamp() {
   const P = G.P;
   if (Math.hypot(P.x - STATION_POS.x, P.z - STATION_POS.z) < 16) return 'Demasiado cerca de la estación.';
-  if (Math.hypot(P.x - ARENA_POS.x, P.z - ARENA_POS.z) < 30) return 'No puedes acampar en las ruinas del Gorila.';
+  if (Math.hypot(P.x - ARENA_POS.x, P.z - ARENA_POS.z) < 30) return 'No puedes acampar en la arena del guardián.';
   if (isWater(P.x, P.z)) return 'No puedes acampar en el agua.';
+  if (isWall(P.x, P.z)) return 'Aquí no hay sitio para acampar.';
   return null;
 }
 export function buildStruct(id) {

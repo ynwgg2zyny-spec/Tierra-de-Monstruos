@@ -31,7 +31,7 @@
     <div class="bar"><span class="lbl">Comida</span><div class="track"><i id="foodI"></i></div><b></b></div>
     <div class="bar"><span class="lbl">Sed</span><div class="track"><i id="waterI"></i></div><b></b></div>
     <div class="bar"><span class="lbl">Temp.</span><div class="track thermo"><i id="tempI"></i></div><b></b></div>
-    <div class="sub"><span id="tempv">Templado</span><span class="jade"><i class="coin"></i><b id="jade">0</b></span></div>
+    <div class="sub"><span id="tempv">Templado</span><span class="jade"><i class="coin" id="hudCoin"></i><b id="jade">0</b></span></div>
     <div id="statuses"></div>
   </div>
   <div class="tools">
@@ -68,9 +68,9 @@
 <div id="menu">
   <div class="m-wrap">
     <header>
-      <div class="eyebrow">Monster Earth · Capítulo 1: la Jungla</div>
+      <div class="eyebrow">Monster Earth · Cinco territorios unidos por el tren</div>
       <h1 class="m-title">Tierra de <span>Monstruos</span></h1>
-      <p class="m-sub">Sobrevive en la jungla, fabrica tus herramientas, monta tu campamento nómada y derrota al Gorila gigante que bloquea la línea de tren.</p>
+      <p class="m-sub">Sobrevive en la Jungla, el Desierto, las Montañas, los Lagos y las Cuevas. Derrota a sus cinco guardianes y une los territorios con vías de tren.</p>
     </header>
     <section class="card" aria-label="Editor de personaje">
       <h3>Tu explorador</h3>
@@ -93,15 +93,19 @@
         <li><b>Avisos rojos en el suelo:</b> indican dónde va a golpear un enemigo. ¡Sal de ahí o rueda!</li>
         <li><b>Supervivencia:</b> vigila comida, sed y temperatura. La lluvia te empapa y enfría; la hoguera te seca y cura.</li>
         <li><b>Fabricar:</b> hacha, pico, armas, vendas, antídotos, cantimplora, botellas, flechas de fuego, armaduras… desde la Mochila. Las botellas se llenan de agua en el río o de veneno con las plantas venenosas, para envenenar flechas.</li>
-        <li><b>Mejorar armas:</b> nivel 2 en la mesa del campamento con materiales; nivel 3 en el mercado con jade.</li>
+        <li><b>Mejorar armas:</b> nivel 2 en la mesa del campamento con materiales; nivel 3 en el mercado con la moneda del territorio.</li>
         <li><b>Campamento nómada:</b> hoguera, refugio, mesa de trabajo y empalizada. Puedes trasladarlo cuando quieras. Con refugio puedes descansar desde el atardecer hasta el amanecer.</li>
-        <li><b>Fauna:</b> los monos roban fruta, las panteras acechan de noche (la antorcha las aleja) y los tigres defienden su territorio.</li>
+        <li><b>Fauna:</b> los monos roban fruta, las panteras acechan de noche (la antorcha las aleja) y los tigres defienden su territorio. Cada territorio tiene sus propios animales.</li>
+        <li><b>Territorios y tren:</b> vence al guardián de un territorio y tiende la vía al siguiente desde el mercado (pestaña Vías). Orden: Jungla, Desierto, Montañas, Lagos y Cuevas. Puedes volver en tren cuando quieras.</li>
+        <li><b>Peligros:</b> en el Desierto el calor (turbante y oasis), en las Montañas el frío (abrigo y hogueras), en los Lagos ahogarse al nadar en aguas profundas (flotador) y en las Cuevas la oscuridad (antorcha).</li>
+        <li><b>Monedas:</b> jade, oro, cristal de hielo, perlas y gemas. Cada mercado cobra en la suya; en la pestaña Cambio puedes cambiar las demás.</li>
       </ul>
     </details>
     <p class="proto">Versión 3D · un jugador (cooperativo en camino). La partida se guarda en este navegador.</p>
   </div>
 </div>
-<div id="loading">Cargando la jungla…</div>
+<div id="loading">Cargando…</div>
+<script>try { const t = sessionStorage.getItem('tdm3d-travel'); if (t) document.getElementById('loading').textContent = 'Viajando en tren a ' + t + '…'; } catch (e) { }</script>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

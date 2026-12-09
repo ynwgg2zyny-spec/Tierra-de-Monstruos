@@ -68,12 +68,14 @@ export function shockwaveFx(x, z, r) {
   waves.push({ m, x, z, r: 0.4, dmg: 0, speed: r * 5, maxR: r, hit: true, fx: true });
 }
 // Roca en parábola hacia un punto (lanzada por el jefe), con marca en el suelo
-export function spawnRock(from, tx, tz, dmg, T = 1.15) {
-  const m = new THREE.Mesh(rockGeo, rockMat); m.castShadow = true; addOutline(m, OUTLINE.thick); G.scene.add(m);
+const rockMats = new Map();
+export function spawnRock(from, tx, tz, dmg, T = 1.15, color = null) {
+  let rm = rockMat; if (color) { rm = rockMats.get(color); if (!rm) { rm = toonMat(color); rockMats.set(color, rm); } }
+  const m = new THREE.Mesh(rockGeo, rm); m.castShadow = true; addOutline(m, OUTLINE.thick); G.scene.add(m);
   const ty = heightAt(tx, tz);
   const vy = (ty - from.y + 0.5 * 14 * T * T) / T;
   const tele = telegraph({ x: tx, z: tz, r: 2.4, dur: T });
-  projs.push({ kind: 'rock', m, x: from.x, y: from.y, z: from.z, vx: (tx - from.x) / T, vy, vz: (tz - from.z) / T, dmg, life: T, tele, tx, tz });
+  projs.push({ kind: 'rock', color: color || '#8e8676', m, x: from.x, y: from.y, z: from.z, vx: (tx - from.x) / T, vy, vz: (tz - from.z) / T, dmg, life: T, tele, tx, tz });
 }
 
 /* ---------------- Telegrafiado ---------------- */
@@ -140,7 +142,7 @@ export function updateCombat(dt) {
     } else {
       p.m.rotation.x += dt * 5; p.m.rotation.z += dt * 3;
       if (done) {
-        removeTele(p.tele); burst({ x: p.tx, y: heightAt(p.tx, p.tz) + 0.5, z: p.tz }, '#8e8676', 12); G.shake = Math.max(G.shake, 0.25);
+        removeTele(p.tele); burst({ x: p.tx, y: heightAt(p.tx, p.tz) + 0.5, z: p.tz }, p.color, 12); G.shake = Math.max(G.shake, 0.25);
         if (Math.hypot(P.x - p.tx, P.z - p.tz) < 2.4) hurtPlayer(p.dmg, { x: p.tx, z: p.tz }, { kb: 2 });
       }
     }
@@ -156,7 +158,7 @@ export function updateCombat(dt) {
   for (let i = waves.length - 1; i >= 0; i--) {
     const w = waves[i]; w.r += w.speed * dt; w.m.scale.setScalar(w.r); w.m.material.opacity = 0.85 * (1 - w.r / w.maxR);
     const d = Math.hypot(P.x - w.x, P.z - w.z), airborne = P.y - heightAt(P.x, P.z) > 0.45; // saltando se esquiva la onda
-    if (!w.hit && !airborne && Math.abs(d - w.r) < 0.7) { if (hurtPlayer(w.dmg, w, { kb: 2.5, silent: false })) w.hit = true; }
+    if (!w.hit && !w.fx && !airborne && Math.abs(d - w.r) < 0.7) { if (hurtPlayer(w.dmg, w, { kb: 2.5, silent: false })) w.hit = true; }
     if (w.r >= w.maxR) { G.scene.remove(w.m); waves.splice(i, 1); }
   }
   for (let i = parts.length - 1; i >= 0; i--) {

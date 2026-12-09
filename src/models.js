@@ -333,9 +333,9 @@ export function buildMonkey(color = '#7a5233', face = '#d9b48a', sc = 1) {
 }
 
 /* ---------------- Gorila gigante ---------------- */
-export function buildGorilla() {
+export function buildGorilla(o = {}) {
   const g = new THREE.Group();
-  const fur = mat('#2b2a2e'), skin = mat('#4d4448'), chest = mat('#5f5559'), eye = mat('#ff5a2a', { emissive: 0xff3a1a, emissiveIntensity: 1 });
+  const fur = mat(o.fur || '#2b2a2e'), skin = mat(o.skin || '#4d4448'), chest = mat(o.chest || '#5f5559'), eye = mat(o.eye || '#ff5a2a', { emissive: o.eye ? new THREE.Color(o.eye) : 0xff3a1a, emissiveIntensity: 1 });
   const mats = [fur, skin, chest];
   const body = pivot(g, 0, 1.0, 0);
   const torso = box(1.3, 1.1, 0.9, fur, 0, 0.45, 0); body.add(torso);
@@ -356,12 +356,201 @@ export function buildGorilla() {
   };
   const leg = s => { const p = pivot(body, s * 0.38, -0.05, -0.1); p.add(box(0.42, 0.75, 0.45, fur, 0, -0.35, 0)); p.add(box(0.44, 0.15, 0.6, skin, 0, -0.75, 0.08)); return p; };
   const armL = arm(-1), armR = arm(1), legL = leg(-1), legR = leg(1);
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  if (o.horns) for (const sd of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.45, 5), mat('#5a6a7a')); h.position.set(sd * 0.26, 0.36, 0); h.rotation.z = -sd * 0.5; head.add(h); }
+  if (o.mane) body.add(box(1.4, 0.35, 1.0, chest, 0, 1.0, 0));
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
   return { group: g, body, head, armL, armR, legL, legR, mats, outline: addOutline(g, OUTLINE.boss, true) };
+}
+
+/* ---------------- Momia gigante ---------------- */
+export function buildMummy() {
+  const g = new THREE.Group();
+  const wrap = mat('#e3d2a8'), wrap2 = mat('#c4ad7e'), gold = mat('#e8c33a', { emissive: 0x6a5010, emissiveIntensity: 0.3 }), eye = mat('#7affb0', { emissive: 0x3aff80, emissiveIntensity: 1 });
+  const mats = [wrap, wrap2, gold];
+  const body = pivot(g, 0, 1.3, 0);
+  body.add(box(1.0, 1.3, 0.6, wrap, 0, 0.6, 0));
+  for (let i = 0; i < 4; i++) { const b = box(1.04, 0.1, 0.64, wrap2, 0, 0.1 + i * 0.32, 0); b.rotation.z = i % 2 ? 0.08 : -0.08; body.add(b); }
+  body.add(box(1.1, 0.25, 0.3, gold, 0, 1.2, 0.2));
+  body.rotation.x = 0.15;
+  const head = pivot(body, 0, 1.55, 0.05);
+  head.add(box(0.55, 0.6, 0.5, wrap)); head.add(box(0.6, 0.08, 0.54, wrap2, 0, 0.1, 0)); head.add(box(0.6, 0.08, 0.54, wrap2, 0, -0.15, 0));
+  head.add(box(0.12, 0.07, 0.03, eye, -0.13, 0.02, 0.26)); head.add(box(0.12, 0.07, 0.03, eye, 0.13, 0.02, 0.26));
+  head.add(box(0.7, 0.18, 0.55, gold, 0, 0.32, -0.02));
+  const arm = sd => { const p = pivot(body, sd * 0.68, 1.15, 0); p.add(box(0.3, 0.95, 0.3, wrap, 0, -0.45, 0)); p.add(box(0.27, 0.8, 0.27, wrap2, 0, -1.2, 0.05)); p.add(box(0.32, 0.22, 0.34, wrap, 0, -1.65, 0.05)); return p; };
+  const leg = sd => { const p = pivot(body, sd * 0.28, 0, 0); p.add(box(0.34, 1.3, 0.36, wrap, 0, -0.62, 0)); p.add(box(0.36, 0.14, 0.5, wrap2, 0, -1.25, 0.08)); return p; };
+  const armL = arm(-1), armR = arm(1), legL = leg(-1), legR = leg(1);
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, body, head, armL, armR, legL, legR, mats, outline: addOutline(g, OUTLINE.boss, true) };
+}
+
+/* ---------------- Monstruo del Lago (cuello largo y tentáculos que salen del agua) ---------------- */
+export function buildLakeMonster() {
+  const g = new THREE.Group();
+  const skin = mat('#2f7a6a'), belly = mat('#a8d8b0'), fin = mat('#1f5a6a'), eye = mat('#ffe04a', { emissive: 0xffc020, emissiveIntensity: 1 });
+  const mats = [skin, belly, fin];
+  const body = pivot(g, 0, -0.2, 0);
+  body.add(box(1.8, 1.2, 2.2, skin, 0, 0.3, -0.4));
+  const neck = pivot(body, 0, 0.7, 0.4);
+  for (let i = 0; i < 5; i++) { neck.add(box(0.75 - i * 0.05, 0.7, 0.7 - i * 0.04, skin, 0, 0.35 + i * 0.62, i * 0.08)); neck.add(box(0.5, 0.6, 0.1, belly, 0, 0.35 + i * 0.62, 0.38 + i * 0.08)); neck.add(box(0.1, 0.4, 0.4, fin, 0, 0.5 + i * 0.62, -0.3 + i * 0.08)); }
+  const head = pivot(neck, 0, 3.4, 0.5);
+  head.add(box(0.9, 0.6, 1.3, skin, 0, 0, 0.3)); head.add(box(0.8, 0.2, 1.0, belly, 0, -0.32, 0.45));
+  head.add(box(0.14, 0.12, 0.05, eye, -0.3, 0.15, 0.85)); head.add(box(0.14, 0.12, 0.05, eye, 0.3, 0.15, 0.85));
+  for (const sd of [-1, 1]) { const f = box(0.08, 0.5, 0.5, fin, sd * 0.4, 0.4, -0.1); f.rotation.z = sd * 0.4; head.add(f); }
+  const tentacle = (sd, zz) => { const p = pivot(body, sd * 1.3, 0.2, zz); for (let i = 0; i < 4; i++) p.add(box(0.36 - i * 0.06, 0.7, 0.36 - i * 0.06, i % 2 ? belly : skin, 0, -0.35 - i * 0.62, 0)); p.rotation.z = sd * 2.6; return p; };
+  const armL = tentacle(-1, 0.6), armR = tentacle(1, 0.6), legL = tentacle(-1, -1.2), legR = tentacle(1, -1.2);
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, body, head, neck, armL, armR, legL, legR, mats, lake: true, outline: addOutline(g, OUTLINE.boss, true) };
+}
+
+/* ---------------- Murciélago gigante humanoide ---------------- */
+export function buildBatBoss() {
+  const g = new THREE.Group();
+  const fur = mat('#3a2a44'), skin = mat('#6a4a7a'), wing = mat('#2a1a30'), eye = mat('#ff3a5a', { emissive: 0xff1a3a, emissiveIntensity: 1 });
+  const mats = [fur, skin, wing];
+  const body = pivot(g, 0, 1.2, 0);
+  body.add(box(0.95, 1.2, 0.6, fur, 0, 0.55, 0)); body.add(box(0.6, 0.7, 0.1, skin, 0, 0.55, 0.31)); body.rotation.x = 0.2;
+  const head = pivot(body, 0, 1.4, 0.05);
+  head.add(box(0.55, 0.5, 0.5, fur)); head.add(box(0.3, 0.2, 0.2, skin, 0, -0.1, 0.28));
+  head.add(box(0.1, 0.07, 0.03, eye, -0.13, 0.05, 0.26)); head.add(box(0.1, 0.07, 0.03, eye, 0.13, 0.05, 0.26));
+  for (const sd of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.6, 4), fur); e.position.set(sd * 0.2, 0.45, 0); e.rotation.z = -sd * 0.25; head.add(e); }
+  for (const sd of [-1, 1]) { const f = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.12, 4), mat('#ffffff')); f.position.set(sd * 0.07, -0.24, 0.36); f.rotation.x = Math.PI; head.add(f); }
+  const arm = sd => {
+    const p = pivot(body, sd * 0.6, 1.05, 0);
+    p.add(box(0.22, 0.9, 0.22, fur, 0, -0.42, 0)); p.add(box(0.18, 0.8, 0.18, skin, 0, -1.2, 0));
+    const w = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -1.6, 0), new THREE.Vector3(sd * 1.8, -1.0, -0.2), new THREE.Vector3(0, 0, 0), new THREE.Vector3(sd * 1.8, -1.0, -0.2), new THREE.Vector3(sd * 1.6, 0.4, -0.2)]), wing);
+    w.geometry.computeVertexNormals(); w.material.side = THREE.DoubleSide; w.userData.noOutline = true; p.add(w);
+    return p;
+  };
+  const leg = sd => { const p = pivot(body, sd * 0.25, 0, 0); p.add(box(0.26, 0.9, 0.28, fur, 0, -0.42, 0)); p.add(box(0.3, 0.12, 0.42, skin, 0, -0.9, 0.08)); return p; };
+  const armL = arm(-1), armR = arm(1), legL = leg(-1), legR = leg(1);
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, body, head, armL, armR, legL, legR, mats, outline: addOutline(g, OUTLINE.boss, true) };
+}
+
+/* ---------------- Cuadrúpedo genérico (chacal, lobo, cabra, oso, nutria, caimán) ---------------- */
+export function buildQuad(o) {
+  const g = new THREE.Group(), sc = o.sc || 1, L = o.long ? 1.6 : 1, lowK = o.low ? 0.45 : 1, st = o.stocky ? 1.35 : 1;
+  const base = mat(o.base), belly = mat(o.belly), mats = [base, belly];
+  const eye = mat('#f5d33a', { emissive: 0xf5d33a, emissiveIntensity: 0.7 });
+  const body = pivot(g, 0, 0.62 * sc * lowK + (o.low ? 0.1 : 0), 0);
+  body.add(box(0.5 * sc * st, 0.48 * sc * (o.low ? 0.7 : st), 1.25 * sc * L, base));
+  body.add(box(0.42 * sc * st, 0.1 * sc, 1.05 * sc * L, belly, 0, -0.24 * sc * (o.low ? 0.7 : 1), 0));
+  const head = pivot(body, 0, (o.low ? 0.02 : 0.2) * sc, 0.72 * sc * L);
+  head.add(box(0.42 * sc * st, 0.36 * sc * (o.low ? 0.7 : 1), 0.4 * sc, base));
+  if (o.snout) head.add(box(0.22 * sc, 0.16 * sc, (o.long ? 0.75 : 0.32) * sc, belly, 0, -0.06 * sc, (o.long ? 0.5 : 0.3) * sc));
+  head.add(box(0.07 * sc, 0.06 * sc, 0.02, eye, -0.12 * sc, 0.06 * sc, 0.21 * sc)); head.add(box(0.07 * sc, 0.06 * sc, 0.02, eye, 0.12 * sc, 0.06 * sc, 0.21 * sc));
+  if (o.ears) for (const sd of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.07 * sc, 0.2 * sc, 4), base); e.position.set(sd * 0.14 * sc, 0.26 * sc, -0.04); head.add(e); }
+  if (o.horns) for (const sd of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(0.06 * sc, 0.5 * sc, 5), mat('#6a5a48')); h.position.set(sd * 0.12 * sc, 0.32 * sc, -0.12 * sc); h.rotation.x = -0.7; head.add(h); }
+  if (o.long) for (let i = -2; i <= 2; i++) body.add(box(0.12 * sc, 0.08 * sc, 0.12 * sc, base, 0, 0.2 * sc * 0.7, i * 0.25 * sc * L));
+  const legs = [], lh = (o.low ? 0.25 : 0.55) * sc;
+  for (const [x, z] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+    const p = pivot(body, x * (o.low ? 0.3 : 0.17) * sc * st, -0.15 * sc * lowK, z * 0.46 * sc * L);
+    p.add(box(0.15 * sc * st, lh, 0.16 * sc * st, base, 0, -lh / 2, 0)); legs.push(p);
+  }
+  const tail = pivot(body, 0, 0.1 * sc, -0.62 * sc * L);
+  tail.add(box((o.long ? 0.22 : 0.08) * sc, (o.long ? 0.14 : 0.08) * sc, (o.long ? 1.4 : o.stocky ? 0.2 : 0.65) * sc, base, 0, 0, -(o.long ? 0.7 : 0.32) * sc)); tail.rotation.x = o.long ? 0 : 0.5;
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, body, head, legs, tail, mats, quad: true, outline: addOutline(g, OUTLINE.thick, true) };
+}
+
+/* ---------------- Bichos de muchas patas (escorpión, araña, escarabajo) ---------------- */
+export function buildBug(o) {
+  const g = new THREE.Group(), sc = o.sc || 1, base = mat(o.color), dark = mat('#1a1418'), mats = [base];
+  const eye = mat('#ff4a3a', { emissive: 0xff2a1a, emissiveIntensity: 0.9 });
+  const body = pivot(g, 0, 0.45 * sc, 0);
+  if (o.shell) {
+    const sh = mat(o.shell, { emissive: new THREE.Color(o.shell).multiplyScalar(0.5), emissiveIntensity: 0.6 }); mats.push(sh);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.5 * sc, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), sh); dome.scale.set(1, 0.9, 1.35); dome.position.set(0, 0.05 * sc, -0.08 * sc); dome.castShadow = true; body.add(dome);
+  }
+  body.add(box(0.6 * sc, 0.3 * sc, 0.8 * sc, base));
+  const head = pivot(body, 0, 0, 0.5 * sc);
+  head.add(box(0.4 * sc, 0.24 * sc, 0.3 * sc, base));
+  head.add(box(0.06 * sc, 0.06 * sc, 0.02, eye, -0.1 * sc, 0.06 * sc, 0.16 * sc)); head.add(box(0.06 * sc, 0.06 * sc, 0.02, eye, 0.1 * sc, 0.06 * sc, 0.16 * sc));
+  if (o.claws) for (const sd of [-1, 1]) { const c = pivot(head, sd * 0.25 * sc, 0, 0.1 * sc); c.add(box(0.12 * sc, 0.1 * sc, 0.5 * sc, base, 0, 0, 0.25 * sc)); c.add(box(0.2 * sc, 0.14 * sc, 0.25 * sc, dark, sd * 0.04 * sc, 0, 0.55 * sc)); c.rotation.y = sd * 0.35; }
+  const legs = [], n = (o.legs || 8) / 2;
+  for (let i = 0; i < n; i++) for (const sd of [-1, 1]) {
+    const p = pivot(body, sd * 0.3 * sc, 0, (0.3 - i * (0.6 / Math.max(1, n - 1))) * sc);
+    p.add(box(0.4 * sc, 0.06 * sc, 0.06 * sc, dark, sd * 0.2 * sc, 0.04 * sc, 0)); p.add(box(0.06 * sc, 0.5 * sc, 0.06 * sc, dark, sd * 0.4 * sc, -0.2 * sc, 0));
+    p.userData.sd = sd; p.userData.i = i; legs.push(p);
+  }
+  const tail = pivot(body, 0, 0.1 * sc, -0.4 * sc);
+  if (o.tail) {
+    let t = tail; for (let i = 0; i < 4; i++) { const sg = pivot(t, 0, 0, -0.18 * sc); sg.add(box(0.18 * sc, 0.16 * sc, 0.26 * sc, base, 0, 0.08 * sc, -0.1 * sc)); sg.rotation.x = -0.55; t = sg; }
+    const sting = new THREE.Mesh(new THREE.ConeGeometry(0.08 * sc, 0.3 * sc, 5), dark); sting.position.set(0, 0.2 * sc, -0.2 * sc); sting.rotation.x = -2.2; t.add(sting);
+  } else tail.add(box(0.5 * sc, 0.4 * sc, 0.6 * sc, base, 0, 0.05 * sc, -0.25 * sc));
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, body, head, legs, tail, mats, kind: 'bug', outline: addOutline(g, OUTLINE.thick, true) };
+}
+
+/* ---------------- Serpiente ---------------- */
+export function buildSnake(color) {
+  const g = new THREE.Group(), base = mat(color), belly = mat('#f0dca8'), mats = [base, belly];
+  const eye = mat('#ff3a1a', { emissive: 0xff2a1a, emissiveIntensity: 0.9 });
+  const body = pivot(g, 0, 0.15, 0), segs = [];
+  let prev = body;
+  for (let i = 0; i < 8; i++) { const sg = pivot(prev, 0, 0, i ? -0.3 : 0); sg.add(box(0.26 - i * 0.018, 0.2 - i * 0.012, 0.34, i % 2 ? belly : base)); segs.push(sg); prev = sg; }
+  const head = pivot(body, 0, 0.1, 0.3);
+  head.add(box(0.3, 0.18, 0.36, base, 0, 0, 0.1));
+  head.add(box(0.06, 0.05, 0.02, eye, -0.09, 0.06, 0.28)); head.add(box(0.06, 0.05, 0.02, eye, 0.09, 0.06, 0.28));
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, body, head, segs, legs: [], tail: segs[7], mats, kind: 'snake', outline: addOutline(g, OUTLINE.thick, true) };
+}
+
+/* ---------------- Murciélago pequeño ---------------- */
+export function buildBat(color) {
+  const g = new THREE.Group(), base = mat(color), wingM = mat('#24182a'), mats = [base];
+  const eye = mat('#ff4a5a', { emissive: 0xff2a3a, emissiveIntensity: 1 });
+  const body = pivot(g, 0, 0, 0);
+  body.add(box(0.26, 0.3, 0.3, base));
+  const head = pivot(body, 0, 0.18, 0.12);
+  head.add(box(0.22, 0.2, 0.2, base)); head.add(box(0.05, 0.04, 0.02, eye, -0.06, 0.02, 0.1)); head.add(box(0.05, 0.04, 0.02, eye, 0.06, 0.02, 0.1));
+  for (const sd of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 4), base); e.position.set(sd * 0.07, 0.16, 0); head.add(e); }
+  const wing = sd => { const p = pivot(body, sd * 0.13, 0.05, 0); const w = box(0.7, 0.03, 0.4, wingM, sd * 0.36, 0, -0.05); p.add(w); return p; };
+  const legs = [wing(-1), wing(1)];
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, body, head, legs, tail: body, mats, kind: 'bat', outline: addOutline(g, OUTLINE.thick, true) };
+}
+
+/* ---------------- Rana ---------------- */
+export function buildFrog(color, spots) {
+  const g = new THREE.Group(), base = mat(color), sp = mat(spots), belly = mat('#e8f0a0'), mats = [base, belly];
+  const eye = mat('#1a1a1a');
+  const body = pivot(g, 0, 0.3, 0);
+  body.add(box(0.6, 0.35, 0.7, base)); body.add(box(0.5, 0.1, 0.6, belly, 0, -0.17, 0.02));
+  body.add(box(0.14, 0.04, 0.14, sp, -0.15, 0.18, -0.1)); body.add(box(0.12, 0.04, 0.12, sp, 0.18, 0.18, 0.12));
+  const head = pivot(body, 0, 0.1, 0.35);
+  for (const sd of [-1, 1]) { head.add(box(0.16, 0.16, 0.16, base, sd * 0.18, 0.15, 0)); head.add(box(0.08, 0.08, 0.02, eye, sd * 0.18, 0.17, 0.09)); }
+  const leg = (sd, z, back) => { const p = pivot(body, sd * 0.3, -0.12, z); p.add(box(0.16, back ? 0.3 : 0.25, back ? 0.4 : 0.14, base, 0, -0.1, back ? -0.1 : 0)); return p; };
+  const legs = [leg(-1, 0.25), leg(1, 0.25), leg(-1, -0.25, true), leg(1, -0.25, true)];
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, body, head, legs, tail: body, mats, kind: 'frog', outline: addOutline(g, OUTLINE.thick, true) };
 }
 
 // Animación genérica para criaturas
 export function animCreature(m, a, sp, pose) {
+  if (m.kind === 'bug') {
+    for (const l of m.legs) { const ph = l.userData.i * 1.4 + (l.userData.sd > 0 ? Math.PI : 0); l.rotation.y = Math.sin(a * 1.6 + ph) * 0.45 * sp; l.rotation.z = l.userData.sd * (0.1 + Math.max(0, Math.sin(a * 1.6 + ph)) * 0.25 * sp); }
+    m.body.rotation.x = pose === 'wind' ? -0.25 : pose === 'leap' ? -0.35 : 0;
+    m.tail.rotation.x = pose === 'wind' ? -0.6 : Math.sin(a * 0.5) * 0.1;
+    return;
+  }
+  if (m.kind === 'snake') {
+    m.segs.forEach((sg, i) => { sg.rotation.y = Math.sin(a * 1.2 - i * 0.8) * (0.25 + sp * 0.2); });
+    m.head.position.y = pose === 'wind' ? 0.45 : pose === 'leap' ? 0.3 : 0.1; m.head.rotation.x = pose === 'wind' ? -0.4 : 0;
+    return;
+  }
+  if (m.kind === 'bat') {
+    const f = Math.sin(performance.now() / 70) * 0.9;
+    m.legs[0].rotation.z = f; m.legs[1].rotation.z = -f;
+    m.body.rotation.x = pose === 'wind' ? -0.5 : 0.2;
+    return;
+  }
+  if (m.kind === 'frog') {
+    const hop = Math.max(0, Math.sin(a * 0.9)) * sp;
+    m.body.position.y = 0.3 + hop * 0.35; m.legs[2].rotation.x = m.legs[3].rotation.x = -hop * 1.2;
+    m.body.rotation.x = pose === 'wind' ? -0.4 : -hop * 0.3;
+    return;
+  }
   if (m.quad) {
     const s = Math.sin(a) * 0.7 * sp;
     m.legs[0].rotation.x = s; m.legs[3].rotation.x = s; m.legs[1].rotation.x = -s; m.legs[2].rotation.x = -s;
