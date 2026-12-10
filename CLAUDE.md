@@ -18,4 +18,5 @@ Cinco territorios, cada uno con fauna, jefe y moneda propia: Desierto (Momia gig
 - Local: `node server.mjs` → http://localhost:8642 (el panel del navegador de la app no puede servir el Escritorio por sí mismo; lanzar el servidor desde Bash en segundo plano).
 - Publicado en GitHub Pages desde `main`: https://ynwgg2zyny-spec.github.io/Tierra-de-Monstruos/
 - Subir (commit + push) solo cuando el autor lo pida ("súbelo").
+- Antes de cada subida, aumentar el número `?v=N` en index.html (importmap de src/*.js, main.js y style.css), para que el iPad no use archivos antiguos de la caché. Si se añade un archivo nuevo a src/, añadirlo también al importmap.
 - El autor no es programador: explicar en español y con pasos sencillos.
