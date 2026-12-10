@@ -21,7 +21,7 @@ export function initUI(opts) {
     const b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
     const a = b.dataset.a, v = b.dataset.v;
     if (a === 'close') return closeSheet();
-    if (a === 'tab') { tab[sheetFn.name] = v; return refresh(); }
+    if (a === 'tab') { tab[b.dataset.g] = v; return refresh(); }
     if (a === 'craft') craft(v);
     if (a === 'struct') buildStruct(v);
     if (a === 'use') useItem(v);
@@ -66,7 +66,7 @@ export function closeSheet() { $('#sheetWrap').hidden = true; sheetFn = null; G.
 export const sheetOpen = () => !!sheetFn;
 function refresh() { if (!sheetFn) return; const b = $('.sh-body'), sc = b ? b.scrollTop : 0; $('#sheet').innerHTML = sheetFn(); const nb = $('.sh-body'); if (nb) nb.scrollTop = sc; }
 const head = (t, p) => `<div class="sh-head"><div><h2>${t}</h2>${p ? `<p>${p}</p>` : ''}</div><button class="x" data-a="close" aria-label="Cerrar">✕</button></div>`;
-const tabs = (fn, list) => { const cur = tab[fn] || list[0][0]; return [cur, `<div class="tabs">${list.map(([k, n]) => `<button data-a="tab" data-v="${k}" class="${cur === k ? 'on' : ''}">${n}</button>`).join('')}</div>`]; };
+const tabs = (fn, list) => { const cur = tab[fn] || list[0][0]; return [cur, `<div class="tabs">${list.map(([k, n]) => `<button data-a="tab" data-v="${k}" data-g="${fn}" class="${cur === k ? 'on' : ''}">${n}</button>`).join('')}</div>`]; };
 const costTxt = c => Object.entries(c).map(([k, v]) => `<span class="${(G.P.inv[k] || 0) >= v ? 'ok' : 'no'}">${v} ${RES[k].toLowerCase()} (${G.P.inv[k] || 0})</span>`).join(' · ');
 const row = (t, d, btn) => `<div class="row"><div><div class="t">${t}</div><div class="d">${d}</div></div>${btn}</div>`;
 
