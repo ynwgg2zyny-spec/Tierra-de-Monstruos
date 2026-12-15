@@ -124,7 +124,7 @@ export function updatePlayer(dt) {
     if (P.y <= ground) { P.y = ground; R.air = false; R.vy = 0; if (R.plunge) landPlunge(); }
   } else P.y = ground;
   R.speed = R.roll > 0 ? 1 : Math.min(1, ml);
-  if (ml > 0.05) R.walk += dt * spd * 1.6;
+  if (ml > 0.05) R.walk += dt * spd * 1.6 * Math.max(0.5, Math.min(1, ml));
 
   // orientación
   if (G.camMode === 'first') P.yaw = Math.atan2(fx, fz);
@@ -161,6 +161,7 @@ export function updatePlayer(dt) {
   m.group.position.set(P.x, P.y, P.z); m.group.rotation.y = P.yaw;
   m.group.visible = G.camMode === 'third';
   const atkP = R.plunge ? 0.38 : R.atk ? R.atk.t / R.atk.dur : (input.atk && R.charge > 0.1 ? 0.35 : -1);
+  m.hurt = R.hurtT;
   animHumanoid(m, R.walk, R.air ? 0 : R.speed, atkP, R.plunge || (R.atk ? R.atk.heavy : R.charge > 0.45), R.roll > 0 ? 1 - R.roll / 0.42 : 0, R.air ? 1 : 0);
   flash(m, R.hurtT > 0 ? R.hurtT * 3 : (R.charge > 0.45 ? 0.25 + Math.sin(performance.now() / 60) * 0.15 : 0), R.charge > 0.45 && R.hurtT <= 0 ? 0xffc040 : 0xff3b2a);
   // antorcha

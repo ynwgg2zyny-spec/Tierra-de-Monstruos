@@ -174,7 +174,10 @@ export function buildWeapon(id, lvl = 1) {
 }
 
 export function setWeapon(model, id, lvl = 1) {
+  const changed = model.weaponId !== undefined && model.weaponId !== id;
   if (model.weapon) { model.weapon.parent.remove(model.weapon); model.weapon = null; }
+  model.weaponId = id;
+  if (changed && id && id !== 'punos') model._draw = 1;
   if (id && id !== 'punos') {
     model.weapon = buildWeapon(id, lvl);
     if (id === 'arco') { model.weapon.rotation.set(0, 0, 0); model.handL.add(model.weapon); model.weapon.userData.left = true; }
@@ -212,74 +215,175 @@ export function setArmor(model, id) {
 }
 
 // a: fase de paso, sp: 0..1 velocidad, atk: 0..1 progreso de golpe (o -1), heavy: bool, roll: 0..1
-const easeIn = x => x * x, easeOut = x => 1 - (1 - x) * (1 - x) * (1 - x);
+// Animación por capas: andar/reposo, ataque, salto, aterrizaje y voltereta se mezclan con pesos suaves,
+// y al final cada articulación se suaviza para que nunca haya saltos bruscos de postura.
 function spring(sw, k, target, dt, stiff = 60, damp = 7) {
   sw[k + 'V'] += ((target - sw[k]) * stiff - sw[k + 'V'] * damp) * dt; sw[k] += sw[k + 'V'] * dt;
 }
+const smooth = x => x * x * (3 - 2 * x);
+const approach = (cur, tgt, rate, dt) => cur + (tgt - cur) * (1 - Math.exp(-rate * dt));
+const lerp = (a, b, t) => a + (b - a) * t;
+// curva por fotogramas clave con transiciones suaves: keys = [[t, v], ...]
+function kf(t, keys) {
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) {
+    const [t1, v1] = keys[i];
+    if (t <= t1) { const [t0, v0] = keys[i - 1]; return lerp(v0, v1, smooth((t - t0) / (t1 - t0))); }
+  }
+  return keys[keys.length - 1][1];
+}
+const T4 = (v, a = 0.35, b = 0.6) => [[0, v[0]], [a, v[1]], [b, v[2]], [1, v[3]]];
+const LONG = { lanza: 1, pala: 1 };
+// muñeca: ángulo de la hoja (0 = hacia delante, π/2 = hacia arriba) → giro de la mano
+const wristFor = (id, beta, arm, elbow) => (LONG[id] ? Math.PI / 2 - 0.12 - beta : -beta) - arm - elbow;
+
 export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   const now = performance.now() / 1000, dt = Math.min(0.05, now - (m._last || now)); m._last = now;
-  const run = Math.min(1, sp), s = Math.sin(a), c = Math.cos(a), idle = 1 - run, br = Math.sin(now * 2.1);
-  // --- carrera / reposo ---
-  let bodyY = m.HIP + (Math.abs(c) * 0.07 - 0.045) * run - br * 0.004 * idle;
-  let bodyRX = 0, bodyRY = -s * 0.12 * run;
-  let spX = 0.2 * run + br * 0.015 * idle, spY = s * 0.28 * run, spZ = 0;
-  let legL = s * 0.85 * run, legR = -s * 0.85 * run;
-  let knL = (Math.max(0, -c) * 1.25 + 0.15) * run + 0.06 * idle, knR = (Math.max(0, c) * 1.25 + 0.15) * run + 0.06 * idle;
-  let anL = -0.2 * run * Math.max(0, s), anR = -0.2 * run * Math.max(0, -s);
-  let aLX = -s * 0.9 * run + br * 0.03 * idle, aRX = s * 0.9 * run - br * 0.03 * idle;
-  let aLZ = -0.12 - 0.05 * idle, aRZ = 0.12 + 0.05 * idle;
-  let eL = -(0.25 + 1.05 * run) - Math.max(0, -s) * 0.3 * run, eR = -(0.25 + 1.05 * run) - Math.max(0, s) * 0.3 * run;
-  let headX = -spX * 0.6, headY = -spY * 0.5;
-  // --- ataque ---
-  const bow = m.weapon && m.weapon.userData.left;
-  if (atk >= 0 && bow) {
-    const p = Math.min(1, atk / 0.25);
-    aLX = -1.55 * p; aLZ = -0.05; eL = -0.05;
-    aRX = -1.5 * p; aRZ = 0.25; eR = -1.6 * p; spY = -0.35 * p; headY = 0.3 * p;
-  } else if (atk >= 0) {
-    const k = heavy ? 1.35 : 1, w = Math.min(1, atk / 0.4), st = atk < 0.4 ? 0 : easeOut((atk - 0.4) / 0.6);
-    const up = heavy ? -2.9 : -2.3;
-    aRX = atk < 0.4 ? up * easeIn(w) : up + (0.55 - up) * st;
-    aRZ = 0.12 + 0.35 * (atk < 0.4 ? w : 1 - st);
-    eR = atk < 0.4 ? -0.9 * w : -0.9 + 0.75 * st;
-    spY = atk < 0.4 ? 0.45 * k * w : (0.45 - 1.0 * st) * k;
-    spX = atk < 0.4 ? -0.08 * w : -0.08 + 0.38 * st * k;
-    spZ = atk < 0.4 ? -0.08 * w : 0.06 * st;
-    if (heavy) { aLX = aRX * 0.8; aLZ = -0.1; eL = eR; }
-    else { aLX = -0.55 + 0.25 * st; eL = -1.5; aLZ = -0.25; }
-    if (run < 0.3) {
-      legR = -0.45 * (atk < 0.4 ? w * 0.4 : 0.4 + 0.6 * st); legL = 0.35 * (atk < 0.4 ? w * 0.3 : 0.3 + 0.7 * st);
-      knR = 0.25 + 0.3 * st; knL = 0.2 + (heavy ? 0.5 : 0.25) * st;
-      bodyY -= (heavy ? 0.12 : 0.05) * st;
+  const wid = m.weaponId || 'punos', bow = wid === 'arco', armed = !!m.weapon && !bow, long = !!LONG[wid];
+  // --- pesos suavizados ---
+  if (m._run === undefined) Object.assign(m, { _run: 0, _turn: 0, _acc: 0, _wAtk: 0, _wAir: 0, _land: 0, _atkLast: 0, _heavyLast: false, _yaw: m.group.rotation.y, _airPrev: 0, _draw: m._draw || 0 });
+  const prevRun = m._run;
+  m._run = approach(m._run, Math.min(1, sp), sp > m._run ? 7 : 9, dt);
+  const r = m._run, idle = 1 - r;
+  if (dt > 0) {
+    m._acc = approach(m._acc, (r - prevRun) / dt, 6, dt);
+    const yaw = m.group.rotation.y; let dy = yaw - m._yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2; m._yaw = yaw;
+    m._turn = approach(m._turn, Math.max(-8, Math.min(8, dy / dt)), 8, dt);
+  }
+  if (atk >= 0) { m._atkLast = atk; m._heavyLast = heavy; }
+  m._wAtk = approach(m._wAtk, atk >= 0 ? 1 : 0, atk >= 0 ? 40 : 9, dt);
+  m._wAir = approach(m._wAir, air ? 1 : 0, air ? 14 : 22, dt);
+  if (m._airPrev && !air && roll <= 0) m._land = 1;
+  m._airPrev = air; m._land = Math.max(0, m._land - dt * 3.2);
+  m._draw = Math.max(0, m._draw - dt / 0.42);
+
+  const s = Math.sin(a), c = Math.cos(a), br = Math.sin(now * 2.1), ws = Math.sin(now * 0.55);
+  // --- capa 1: andar / correr / reposo ---
+  const P = {
+    by: m.HIP + r * (0.035 * Math.cos(2 * a) - 0.03) - br * 0.005 * idle, bx: 0.025 * ws * idle, bz: 0,
+    brx: 0, bry: -s * 0.16 * r, brz: c * 0.05 * r + 0.035 * ws * idle,
+    sx: 0.1 * r + 0.1 * r * r + br * 0.018 * idle, sy: s * 0.3 * r, sz: -c * 0.04 * r - 0.03 * ws * idle,
+    hx: 0, hy: 0, hz: 0,
+    lL: s * 0.8 * r - 0.04 * idle * (1 + ws), lR: -s * 0.8 * r - 0.04 * idle * (1 - ws),
+    kL: r * (0.15 + 1.2 * ((1 - c) / 2) ** 2) + idle * (0.06 + 0.1 * (1 - ws) / 2),
+    kR: r * (0.15 + 1.2 * ((1 + c) / 2) ** 2) + idle * (0.06 + 0.1 * (1 + ws) / 2),
+    nL: -0.28 * r * ((1 + s) / 2) ** 2 + 0.25 * r * ((1 - s) / 2) ** 3, nR: -0.28 * r * ((1 - s) / 2) ** 2 + 0.25 * r * ((1 + s) / 2) ** 3,
+    uLX: -s * 0.75 * r + br * 0.03 * idle, uLZ: -0.1 - 0.06 * idle - 0.06 * r,
+    uRX: s * 0.75 * r - br * 0.03 * idle, uRZ: 0.1 + 0.06 * idle + 0.06 * r,
+    eL: -(0.3 + 0.95 * r) - 0.3 * r * ((1 - s) / 2) ** 2, eR: -(0.3 + 0.95 * r) - 0.3 * r * ((1 + s) / 2) ** 2,
+    wL: 0, wR: 0,
+  };
+  // inclinarse al acelerar y al girar; la cabeza mira hacia el giro
+  P.sx += Math.max(-0.15, Math.min(0.2, m._acc * 0.07));
+  P.brz += Math.max(-0.22, Math.min(0.22, -m._turn * 0.045)) * (0.3 + r);
+  P.hy += Math.max(-0.3, Math.min(0.3, m._turn * 0.06));
+  // en reposo mira a su alrededor de vez en cuando
+  P.hy += idle * 0.3 * Math.sin(now * 0.31) * Math.max(0, Math.sin(now * 0.13));
+  // llevar el arma: antebrazo levantado y la hoja apoyada hacia el hombro
+  if (armed) {
+    if (long) { P.uRX = 0.05 + s * 0.3 * r; P.eR = -0.55 - 0.2 * r; P.uRZ = 0.16; }
+    else { P.uRX = 0.08 + s * 0.35 * r; P.eR = -1.15 - 0.15 * r; P.uRZ = 0.2; }
+    P.wR = wristFor(wid, long ? 1.45 - 0.15 * r : 1.95 + 0.15 * r, P.uRX, P.eR);
+  } else if (bow) { P.eL = -0.45 - 0.6 * r; P.uLX = -s * 0.5 * r - 0.1; P.wL = 0.2; }
+  else if (r > 0.3) { P.eL -= 0.2 * r; P.eR -= 0.2 * r; } // puños: brazos más recogidos al correr
+
+  // --- capa 2: ataque ---
+  if (m._wAtk > 0.001) {
+    const t = m._atkLast, hv = m._heavyLast, A = { ...P }, standing = r < 0.35;
+    if (bow) {
+      const p = smooth(Math.min(1, t / 0.25)), rel = t > 0.7 ? smooth((t - 0.7) / 0.3) : 0;
+      A.uLX = -1.55 * p; A.uLZ = -0.05; A.eL = -0.05; A.wL = 0;
+      A.uRX = -1.5 * p + 0.3 * rel; A.uRZ = 0.25; A.eR = -1.6 * p + 0.5 * rel; A.sy = -0.4 * p; A.hy = 0.35 * p; A.sx = 0.05;
+    } else if (hv) {
+      // golpe fuerte: por encima de la cabeza con las dos manos
+      const K = v => kf(t, T4(v, 0.45, 0.62));
+      A.uRX = K([-0.6, -2.95, 0.55, 0.1]); A.eR = K([-1.1, -0.55, -0.1, -0.45]); A.uRZ = K([0.2, 0.08, 0.0, 0.1]);
+      A.uLX = A.uRX; A.eL = A.eR; A.uLZ = K([-0.2, -0.08, 0.0, -0.1]);
+      A.sx = K([0.05, -0.32, 0.6, 0.35]); A.sy = K([0, 0.25, -0.1, 0]); A.hx = K([0, 0.2, -0.35, -0.2]);
+      A.wR = K([-0.3, -0.7, 0.25, 0]);
+      if (long) A.wR = wristFor(wid, K([1.4, 2.6, -0.5, 0]), A.uRX, A.eR);
+      if (standing) {
+        A.by += K([0, 0.03, -0.17, -0.1]); A.bz = K([0, -0.04, 0.14, 0.1]);
+        A.lR = K([0, -0.2, -0.55, -0.45]); A.lL = K([0, 0.15, 0.45, 0.4]); A.kR = K([0.1, 0.2, 0.45, 0.4]); A.kL = K([0.1, 0.3, 0.75, 0.65]);
+      }
+    } else if (long) {
+      // lanza / pala: estocada hacia delante
+      const K = v => kf(t, T4(v, 0.35, 0.55));
+      A.uRX = K([-0.4, 0.45, -1.45, -0.6]); A.eR = K([-0.9, -1.75, -0.05, -0.8]); A.uRZ = K([0.15, 0.3, 0.05, 0.15]);
+      A.wR = wristFor(wid, K([1.4, 0.2, -0.05, 0.5]), A.uRX, A.eR);
+      A.uLX = K([-0.5, -0.9, -1.3, -0.7]); A.eL = K([-1.2, -0.9, -0.3, -0.9]); A.uLZ = K([-0.2, -0.3, 0.05, -0.15]);
+      A.sy = K([0, 0.55, -0.45, -0.1]); A.sx = K([0.05, -0.05, 0.3, 0.12]);
+      if (standing) { A.bz = K([0, -0.06, 0.2, 0.1]); A.lR = K([0, -0.3, -0.5, -0.35]); A.lL = K([0, 0.2, 0.35, 0.25]); A.kL = K([0.1, 0.35, 0.5, 0.35]); A.by += K([0, -0.02, -0.07, -0.04]); }
+    } else if (!armed) {
+      // puñetazo: directo con giro de hombros, la otra mano en guardia
+      const K = v => kf(t, T4(v, 0.3, 0.5));
+      A.uRX = K([-0.5, -0.85, -1.55, -0.6]); A.eR = K([-1.6, -2.1, -0.05, -1.4]); A.uRZ = K([0.12, 0.25, 0.05, 0.12]);
+      A.uLX = -1.0; A.eL = -2.0; A.uLZ = -0.3;
+      A.sy = K([0, 0.4, -0.5, -0.1]); A.sx = K([0.05, 0.0, 0.25, 0.1]);
+      if (standing) { A.bz = K([0, -0.03, 0.12, 0.05]); A.lR = K([0, -0.15, -0.35, -0.2]); A.lL = K([0, 0.1, 0.25, 0.15]); A.kL = K([0.1, 0.2, 0.35, 0.2]); }
+    } else {
+      // tajo en diagonal: carga atrás, corta cruzando el cuerpo y acompaña el golpe
+      const K = v => kf(t, T4(v, 0.35, 0.6));
+      A.uRX = K([-0.6, -2.3, 0.35, -0.4]); A.uRZ = K([0.2, 0.8, -0.2, 0.2]); A.eR = K([-1.1, -1.0, -0.15, -0.8]);
+      A.wR = K([-0.3, -0.65, 0.35, 0]);
+      A.uLX = K([-0.4, -0.75, -0.2, -0.3]); A.eL = K([-1.3, -1.5, -1.1, -1.2]); A.uLZ = K([-0.3, -0.35, -0.15, -0.25]);
+      A.sy = K([0, 0.6, -0.55, -0.15]); A.sx = K([0.05, -0.12, 0.32, 0.1]); A.bry = K([0, 0.15, -0.22, -0.05]);
+      if (standing) {
+        A.by += K([0, 0, -0.07, -0.04]); A.bz = K([0, -0.03, 0.12, 0.08]);
+        A.lR = K([0, -0.25, -0.45, -0.3]); A.lL = K([0, 0.15, 0.35, 0.25]); A.kR = K([0.1, 0.25, 0.35, 0.3]); A.kL = K([0.1, 0.3, 0.45, 0.35]);
+      }
     }
-    headY = -spY * 0.6; headX = -spX * 0.5;
+    for (const k in P) P[k] = lerp(P[k], A[k], m._wAtk);
   }
-  // --- en el aire (salto) ---
-  if (air) {
-    legL = -0.75; legR = 0.3; knL = 1.3; knR = 0.7; anL = anR = 0.2; bodyRY = 0; spX = 0.12;
-    if (atk < 0) { aLX = -0.6; aRX = -0.45; aLZ = -0.55; aRZ = 0.55; eL = eR = -0.7; spY = 0; headY = 0; }
+  // --- capa 3: en el aire ---
+  if (m._wAir > 0.001) {
+    const w = m._wAir, plunging = atk >= 0;
+    const A = { ...P, lL: -0.8, lR: 0.35, kL: 1.35, kR: 0.75, nL: 0.25, nR: 0.3, bry: 0, sx: plunging ? P.sx : 0.15, brz: P.brz * 0.5 };
+    if (!plunging) Object.assign(A, { uLX: -0.55, uLZ: -0.6, eL: -0.75, sy: 0, hy: 0, hx: -0.1 }, armed ? {} : { uRX: -0.45, uRZ: 0.6, eR: -0.75 });
+    for (const k in P) P[k] = lerp(P[k], A[k], w);
   }
-  // --- voltereta ---
+  // --- aterrizaje: flexiona las piernas y amortigua ---
+  if (m._land > 0) {
+    const l = Math.sin(Math.min(1, m._land) * Math.PI) ** 0.7 * m._land;
+    P.by -= 0.16 * l; P.kL += 0.7 * l; P.kR += 0.7 * l; P.lL -= 0.35 * l; P.lR -= 0.35 * l; P.nL += 0.3 * l; P.nR += 0.3 * l;
+    P.sx += 0.3 * l; P.hx -= 0.2 * l; P.uLZ -= 0.25 * l; P.uRZ += 0.25 * l;
+  }
+  // --- recibir un golpe: sacudida hacia atrás ---
+  if (m.hurt > 0) { const h = Math.min(1, m.hurt * 3); P.sx -= 0.3 * h; P.hx -= 0.25 * h; P.bz -= 0.06 * h; P.uLZ -= 0.3 * h; P.uRZ += 0.3 * h; P.kL += 0.2 * h; P.kR += 0.2 * h; }
+  // --- sacar el arma: la mano va al hombro y vuelve con el arma ---
+  if (m._draw > 0 && m.weapon) {
+    const p = 1 - m._draw, reach = Math.sin(Math.min(1, p * 1.2) * Math.PI);
+    P.uRX = lerp(P.uRX, -2.7, reach); P.eR = lerp(P.eR, -1.7, reach); P.uRZ = lerp(P.uRZ, 0.35, reach); P.sy = lerp(P.sy, 0.3, reach);
+    m.weapon.scale.setScalar(0.25 + 0.75 * smooth(Math.min(1, Math.max(0, (p - 0.3) / 0.35))));
+  } else if (m.weapon && m.weapon.scale.x !== 1) m.weapon.scale.setScalar(1);
+  // --- voltereta (encima de todo, sin suavizar el giro) ---
+  let rollRX = 0;
   if (roll > 0) {
     const tuck = Math.sin(roll * Math.PI);
-    bodyRX = roll * Math.PI * 2; bodyY = m.HIP - 0.4 * tuck;
-    legL = legR = -1.3 * tuck; knL = knR = 2.0 * tuck; spX = 0.6 * tuck;
-    aLX = aRX = -0.9 * tuck; eL = eR = -1.6 * tuck; headX = 0.4 * tuck;
+    rollRX = smooth(roll) * Math.PI * 2; P.by -= 0.4 * tuck;
+    P.lL = lerp(P.lL, -1.3, tuck); P.lR = lerp(P.lR, -1.3, tuck); P.kL = lerp(P.kL, 2.0, tuck); P.kR = lerp(P.kR, 2.0, tuck);
+    P.sx = lerp(P.sx, 0.6, tuck); P.uLX = lerp(P.uLX, -0.9, tuck); P.uRX = lerp(P.uRX, -0.9, tuck);
+    P.eL = lerp(P.eL, -1.6, tuck); P.eR = lerp(P.eR, -1.6, tuck); P.hx = lerp(P.hx, 0.4, tuck);
   }
-  m.body.position.y = bodyY; m.body.rotation.set(bodyRX, bodyRY, 0);
-  m.spine.rotation.set(spX, spY, spZ);
-  m.head.rotation.set(headX, headY, 0);
-  m.legL.rotation.x = legL; m.legR.rotation.x = legR; m.kneeL.rotation.x = knL; m.kneeR.rotation.x = knR;
-  m.ankleL.rotation.x = anL; m.ankleR.rotation.x = anR;
-  m.armL.rotation.set(aLX, 0, aLZ); m.armR.rotation.set(aRX, 0, aRZ);
-  m.elbowL.rotation.x = eL; m.elbowR.rotation.x = eR;
+  // --- suavizado final de cada articulación ---
+  const Q = m._pose || (m._pose = { ...P });
+  const rate = roll > 0 ? 40 : 26;
+  for (const k in P) Q[k] = approach(Q[k], P[k], rate, dt);
+  m.body.position.set(Q.bx, Q.by, Q.bz); m.body.rotation.set(rollRX + Q.brx, Q.bry, Q.brz);
+  m.spine.rotation.set(Q.sx, Q.sy, Q.sz);
+  m.head.rotation.set(Q.hx - Q.sx * 0.5, Q.hy - (Q.sy + Q.bry) * 0.55, Q.hz - (Q.sz + Q.brz) * 0.6);
+  m.legL.rotation.set(Q.lL, 0, 0); m.legR.rotation.set(Q.lR, 0, 0); m.kneeL.rotation.x = Q.kL; m.kneeR.rotation.x = Q.kR;
+  m.ankleL.rotation.x = Q.nL; m.ankleR.rotation.x = Q.nR;
+  m.armL.rotation.set(Q.uLX, 0, Q.uLZ); m.armR.rotation.set(Q.uRX, 0, Q.uRZ);
+  m.elbowL.rotation.x = Q.eL; m.elbowR.rotation.x = Q.eR;
+  m.handL.rotation.x = Q.wL; m.handR.rotation.x = Q.wR;
   // --- pelo y telas con inercia ---
   const sw = m.sw;
-  spring(sw, 'hair', 0.15 + 0.75 * run + Math.abs(c) * 0.15 * run + (roll > 0 ? 0.6 : 0) + br * 0.03 * idle, dt);
-  spring(sw, 'tail', 0.2 + 1.0 * run + Math.abs(s) * 0.25 * run + (atk >= 0 ? 0.4 : 0), dt, 45, 5);
-  m.hairBack.rotation.set(Math.max(-0.2, sw.hair), 0, s * 0.08 * run);
-  if (m.tails) m.tails.rotation.set(Math.max(0, sw.tail), s * 0.3 * run, 0);
-  m.sash.rotation.set(-Math.max(0, sw.tail) * 0.6, 0, s * 0.15 * run);
+  spring(sw, 'hair', 0.15 + 0.75 * r + Math.abs(c) * 0.15 * r + (roll > 0 ? 0.6 : 0) + br * 0.03 * idle + m._wAir * 0.4, dt);
+  spring(sw, 'tail', 0.2 + 1.0 * r + Math.abs(s) * 0.25 * r + (atk >= 0 ? 0.4 : 0), dt, 45, 5);
+  m.hairBack.rotation.set(Math.max(-0.2, sw.hair), 0, s * 0.08 * r);
+  if (m.tails) m.tails.rotation.set(Math.max(0, sw.tail), s * 0.3 * r, 0);
+  m.sash.rotation.set(-Math.max(0, sw.tail) * 0.6, 0, s * 0.15 * r);
 }
 
 /* ---------------- Felinos ---------------- */
