@@ -22,7 +22,8 @@ function detail(me) { me.userData.noOutline = true; me.castShadow = false; retur
 // Tronco de 6 caras con frente plano y algo aplanado
 function torsoGeo(rt, rb, h, flat = 0.62) { const g = new THREE.CylinderGeometry(rt, rb, h, 6); g.rotateY(Math.PI / 6); g.scale(1, 1, flat); return g; }
 
-export function buildHumanoid({ skin, outfit, hat, pants = '#3a3027', hair = '#1a1512', headwear = 'band' }) {
+// headwear: 'cowboy' | 'bowler' | 'hat' | 'band' · vest: color del chaleco · bandana: 'neck' | 'mask'
+export function buildHumanoid({ skin, outfit, hat, pants = '#3a3027', hair = '#1a1512', headwear = 'band', felt = '#5a3a22', vest = null, bandana = null, mustache = false, badge = false, holster = false, longHair = false }) {
   const g = new THREE.Group();
   const accent = hat || '#c4473a';
   const mSkin = mat(skin), mOut = mat(outfit), mPants = mat(pants), mAcc = mat(accent), mBoot = mat('#2a211b'), mHair = mat(hair);
@@ -88,18 +89,50 @@ export function buildHumanoid({ skin, outfit, hat, pants = '#3a3027', hair = '#1
     par.add(me); return me;
   };
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const hatted = headwear === 'cowboy' || headwear === 'bowler';
   spike(head, -0.2, 0.5, 0.13, 0.06, V(-0.2, -1.5, 0.7));      // un mechón en la frente
-  for (const th of [0.9, -0.9]) spike(head, th, 0.55, 0.36, 0.1, V(Math.sign(th) * 0.4, 0.9, -0.1));   // delante arriba
-  for (const th of [0.35, -0.35, Math.PI]) spike(head, th, 0.15, 0.42, 0.11, V(0, 0.6, -0.5));         // coronilla
-  for (const th of [1.7, -1.7]) spike(head, th, 0.45, 0.4, 0.1, V(Math.sign(th) * 0.5, 0.6, -0.3));    // arriba a los lados
+  if (!hatted) {
+    for (const th of [0.9, -0.9]) spike(head, th, 0.55, 0.36, 0.1, V(Math.sign(th) * 0.4, 0.9, -0.1));   // delante arriba
+    for (const th of [0.35, -0.35, Math.PI]) spike(head, th, 0.15, 0.42, 0.11, V(0, 0.6, -0.5));         // coronilla
+    for (const th of [1.7, -1.7]) spike(head, th, 0.45, 0.4, 0.1, V(Math.sign(th) * 0.5, 0.6, -0.3));    // arriba a los lados
+    for (const th of [2.4, -2.4]) spike(head, th, 0.7, 0.38, 0.1, V(Math.sign(th) * 0.3, 0.4, -0.6));    // detrás arriba
+  }
   for (const th of [1.45, -1.45]) spike(head, th, 1.0, 0.34, 0.095, V(Math.sign(th) * 0.4, 0.15, -0.25)); // lados
-  for (const th of [2.4, -2.4]) spike(head, th, 0.7, 0.38, 0.1, V(Math.sign(th) * 0.3, 0.4, -0.6));    // detrás arriba
   for (const o of [-0.5, 0, 0.5]) spike(hairBack, Math.PI + o, 1.1, 0.3, 0.095, V(o * 0.6, -0.3, -0.7)); // nuca
+  if (longHair) for (const o of [-0.13, 0, 0.13]) { const lk = at(hairBack, new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.42, 0.07), mHair), o, -0.3, -0.06); lk.rotation.x = 0.15; lk.castShadow = true; }
   // sombrero (solo el mercader)
   let tails = null;
   if (headwear === 'hat') {
     at(head, new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.05, 10), mAcc), 0, 0.4, 0);
     at(head, new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.16, 10), mAcc), 0, 0.49, 0);
+  }
+  const mFelt = mat(felt); mats.push(mFelt);
+  if (headwear === 'cowboy') {
+    // sombrero vaquero: ala ancha con los lados levantados, copa con hendidura y cinta de color
+    const brim = new THREE.CylinderGeometry(0.42, 0.42, 0.035, 18, 1), bp = brim.attributes.position;
+    for (let i = 0; i < bp.count; i++) { const x = bp.getX(i), z = bp.getZ(i); bp.setY(i, bp.getY(i) + (Math.abs(x) / 0.42) ** 2.2 * 0.11 - (z / 0.42) * 0.02); }
+    brim.scale(1, 1, 1.12); brim.computeVertexNormals();
+    at(head, new THREE.Mesh(brim, mFelt), 0, 0.37, -0.01).castShadow = true;
+    const crown = new THREE.CylinderGeometry(0.17, 0.215, 0.24, 10), cp = crown.attributes.position;
+    for (let i = 0; i < cp.count; i++) { const y = cp.getY(i), x = cp.getX(i); if (y > 0.1) cp.setY(i, y - (1 - Math.abs(x) / 0.17) * 0.05); }
+    crown.scale(1, 1, 0.9); crown.computeVertexNormals();
+    at(head, new THREE.Mesh(crown, mFelt), 0, 0.5, -0.01).castShadow = true;
+    at(head, new THREE.Mesh(new THREE.CylinderGeometry(0.212, 0.218, 0.05, 10).scale(1, 1, 0.9), mAcc), 0, 0.41, -0.01);
+  }
+  if (headwear === 'bowler') {
+    const brim = new THREE.CylinderGeometry(0.3, 0.3, 0.03, 16), bp = brim.attributes.position;
+    for (let i = 0; i < bp.count; i++) { const x = bp.getX(i); bp.setY(i, bp.getY(i) + (Math.abs(x) / 0.3) ** 2 * 0.05); }
+    brim.computeVertexNormals();
+    at(head, new THREE.Mesh(brim, mFelt), 0, 0.38, 0).castShadow = true;
+    at(head, new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.15, 1), mFelt), 0, 0.39, 0).castShadow = true;
+    at(head, new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.045, 12), mAcc), 0, 0.41, 0);
+  }
+  if (mustache) {
+    for (const sd of [-1, 1]) { const mu = detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 0.03), mHair), sd * 0.045, 0.11, 0.19)); mu.rotation.z = sd * -0.35; }
+  }
+  if (bandana === 'mask') {
+    at(head, new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.13, 0.05), mAcc), 0, 0.1, 0.165);
+    const tri = at(head, new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.14, 3), mAcc), 0, 0.0, 0.17); tri.rotation.set(Math.PI, Math.PI / 6, 0); tri.scale.z = 0.35;
   }
   // brazos con codo
   const arm = (side) => {
@@ -126,13 +159,39 @@ export function buildHumanoid({ skin, outfit, hat, pants = '#3a3027', hair = '#1
     return { hp, kn, an };
   };
   const LL = leg(-1), LR = leg(1);
+  if (vest) {
+    // chaleco abierto: se ve la camisa por delante, con botones
+    const mVest = mat(vest); mats.push(mVest);
+    at(spine, new THREE.Mesh(torsoGeo(0.315, 0.215, 0.44, 0.66), mVest), 0, 0.33, 0).castShadow = true;
+    at(spine, new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.4, 0.03), mOut), 0, 0.33, 0.158);
+    for (const y of [0.22, 0.32, 0.42]) for (const sd of [-1, 1]) detail(at(spine, new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.025, 0.02), mat('#d9b44a')), sd * 0.075, y, 0.165));
+  }
+  if (bandana === 'neck') {
+    at(spine, new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.07, 8), mAcc), 0, 0.57, 0);
+    const tri = at(spine, new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.17, 3), mAcc), 0, 0.5, 0.1); tri.rotation.set(Math.PI + 0.35, Math.PI / 6, 0); tri.scale.z = 0.4;
+  }
+  if (badge) { // estrella de sheriff
+    const star = at(spine, new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.02, 5), mat('#f0c84a', { emissive: 0x806020, emissiveIntensity: 0.4 })), -0.12, 0.42, 0.17); star.rotation.x = Math.PI / 2;
+  }
+  let holsterGun = null;
+  if (holster) {
+    // cinturón canana con balas y funda en la cadera derecha
+    const mBelt = mat('#4a3020'), brass = mat('#d9a441');
+    at(body, new THREE.Mesh(torsoGeo(0.228, 0.235, 0.075, 0.74), mBelt), 0, -0.02, 0).rotation.z = -0.08;
+    for (let i = 0; i < 6; i++) detail(at(body, new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.05, 0.025), brass), -0.15 + i * 0.05, -0.02, 0.17));
+    const hol = pivot(body, 0.24, -0.1, 0.02);
+    at(hol, new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.2, 0.12), mBelt), 0, -0.06, 0).castShadow = true;
+    holsterGun = pivot(hol, 0, 0.06, 0.03);
+    at(holsterGun, new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.07), mat('#6a4524')), 0, 0.03, -0.02).rotation.x = -0.35;
+    at(holsterGun, new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.05, 0.08), mat('#5a5f66')), 0, -0.02, 0.02);
+  }
   g.traverse(o => { if (o.isMesh && !o.userData.noOutline) o.castShadow = true; });
   const outline = addOutline(g, OUTLINE.hero, true);
   return {
     group: g, body, torso: spine, spine, head, hairBack, tails, sash, HIP,
     armL: L.sh, armR: R.sh, elbowL: L.el, elbowR: R.el, handR: R.hand, handL: L.hand,
     legL: LL.hp, legR: LR.hp, kneeL: LL.kn, kneeR: LR.kn, ankleL: LL.an, ankleR: LR.an,
-    mats, weapon: null, outline, sw: { hair: 0, hairV: 0, tail: 0, tailV: 0 },
+    mats, weapon: null, outline, holsterGun, sw: { hair: 0, hairV: 0, tail: 0, tailV: 0 },
   };
 }
 
@@ -161,6 +220,30 @@ export function buildWeapon(id, lvl = 1) {
     const c = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.035, 4, 10, Math.PI * 0.9), wood);
     c.rotation.z = Math.PI / 2 + Math.PI * 0.05; c.position.y = 0.1; g.add(c);
     g.add(box(0.01, 1.05, 0.01, mat('#e9e2d0'), -0.0, 0.1, 0));
+  }
+  else if (id === 'revolver') {
+    // tras girar el arma: +y = hacia delante, +z = hacia abajo (la culata baja desde el cañón)
+    const grip = mat('#6a4524'), steel = mat(lvl >= 3 ? '#9fd8b4' : '#5a5f66', glow);
+    g.add(box(0.055, 0.08, 0.17, grip, 0, -0.02, 0.02));
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.09, 6), steel); cyl.position.set(0, 0.07, -0.1); g.add(cyl);
+    g.add(box(0.04, 0.3, 0.045, steel, 0, 0.22, -0.11));
+    g.add(box(0.03, 0.06, 0.03, steel, 0, 0.0, -0.13));
+  }
+  else if (id === 'escopeta' || id === 'rifle') {
+    const rifle = id === 'rifle', steel = mat('#4a4f56'), stockM = mat(rifle ? '#7a4a24' : '#8a5a2b');
+    g.add(box(0.07, 0.42, 0.12, stockM, 0, -0.26, 0.03));
+    g.add(box(0.06, 0.18, 0.08, steel, 0, 0.05, -0.04));
+    g.add(box(0.06, 0.05, 0.12, stockM, 0, -0.04, 0.06));
+    const len = rifle ? 1.0 : 0.72;
+    for (const x of rifle ? [0] : [-0.028, 0.028]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, len, 6), steel); b.position.set(x, 0.12 + len / 2, -0.07); g.add(b); }
+    g.add(box(0.07, len * 0.45, 0.06, stockM, 0, 0.3, -0.03));
+    if (rifle) { const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.28, 6), mat('#2a2a30')); sc.position.set(0, 0.2, -0.15); g.add(sc); }
+  }
+  else if (id === 'dinamita') {
+    const red = mat('#c4342a'), tie = mat('#e8dcc0');
+    for (const [x, z] of [[-0.035, 0], [0.035, 0], [0, -0.06]]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.24, 6), red); c.position.set(x, 0.08, z); g.add(c); }
+    g.add(box(0.12, 0.03, 0.11, tie, 0, 0.08, -0.02));
+    const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.12, 4), mat('#2a2a2a')); fuse.position.set(0, 0.25, -0.02); g.add(fuse);
   }
   if (lvl >= 2 && BAND[id]) { // nivel 2: banda de bronce · nivel 3: bandas de jade brillante
     const [y, w] = BAND[id], bm = mat(lvl >= 3 ? '#4fbf7a' : '#c08a3e', glow);
@@ -234,12 +317,13 @@ function kf(t, keys) {
 }
 const T4 = (v, a = 0.35, b = 0.6) => [[0, v[0]], [a, v[1]], [b, v[2]], [1, v[3]]];
 const LONG = { lanza: 1, pala: 1 };
+const GUNM = { revolver: 1, escopeta: 2, rifle: 2 }; // 2 = a dos manos
 // muñeca: ángulo de la hoja (0 = hacia delante, π/2 = hacia arriba) → giro de la mano
 const wristFor = (id, beta, arm, elbow) => (LONG[id] ? Math.PI / 2 - 0.12 - beta : -beta) - arm - elbow;
 
 export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   const now = performance.now() / 1000, dt = Math.min(0.05, now - (m._last || now)); m._last = now;
-  const wid = m.weaponId || 'punos', bow = wid === 'arco', armed = !!m.weapon && !bow, long = !!LONG[wid];
+  const wid = m.weaponId || 'punos', bow = wid === 'arco', gun = GUNM[wid] || 0, armed = !!m.weapon && !bow, long = !!LONG[wid];
   // --- pesos suavizados ---
   if (m._run === undefined) Object.assign(m, { _run: 0, _turn: 0, _acc: 0, _wAtk: 0, _wAir: 0, _land: 0, _atkLast: 0, _heavyLast: false, _yaw: m.group.rotation.y, _airPrev: 0, _draw: m._draw || 0 });
   const prevRun = m._run;
@@ -280,7 +364,11 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   // en reposo mira a su alrededor de vez en cuando
   P.hy += idle * 0.3 * Math.sin(now * 0.31) * Math.max(0, Math.sin(now * 0.13));
   // llevar el arma: antebrazo levantado y la hoja apoyada hacia el hombro
-  if (armed) {
+  if (gun === 1) { P.uRX = s * 0.3 * r; P.eR = -0.35 - 0.3 * r; P.uRZ = 0.14; P.wR = wristFor(wid, -1.0, P.uRX, P.eR); }
+  else if (gun === 2) { // a dos manos, cañón hacia abajo y delante
+    P.uRX = -0.3 + s * 0.1 * r; P.eR = -0.95; P.uRZ = 0.12; P.wR = wristFor(wid, -0.35, P.uRX, P.eR);
+    P.uLX = -0.75 + s * 0.1 * r; P.eL = -1.15; P.uLZ = 0.4;
+  } else if (armed) {
     if (long) { P.uRX = 0.05 + s * 0.3 * r; P.eR = -0.55 - 0.2 * r; P.uRZ = 0.16; }
     else { P.uRX = 0.08 + s * 0.35 * r; P.eR = -1.15 - 0.15 * r; P.uRZ = 0.2; }
     P.wR = wristFor(wid, long ? 1.45 - 0.15 * r : 1.95 + 0.15 * r, P.uRX, P.eR);
@@ -290,7 +378,28 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   // --- capa 2: ataque ---
   if (m._wAtk > 0.001) {
     const t = m._atkLast, hv = m._heavyLast, A = { ...P }, standing = r < 0.35;
-    if (bow) {
+    if (gun) {
+      // apuntar y disparar: retroceso al principio y la mano vuelve a su sitio
+      const kick = Math.max(0, 1 - t / 0.45) ** 2 * (gun === 2 ? 1.3 : 1);
+      if (gun === 1) {
+        A.uRX = -1.5 - 0.35 * kick; A.eR = -0.05; A.uRZ = 0.02;
+        A.uLX = -1.32; A.eL = -0.4; A.uLZ = 0.48;
+        A.sy = -0.12; A.sx = 0.04 - 0.08 * kick;
+        A.wR = wristFor(wid, 0.45 * kick, A.uRX, A.eR); A.wL = 0;
+      } else {
+        A.uRX = -1.15 + 0.15 * kick; A.eR = -1.0; A.uRZ = 0.25;
+        A.uLX = -1.45 - 0.2 * kick; A.eL = -0.25; A.uLZ = 0.5;
+        A.sy = 0.25; A.sx = 0.02 - 0.15 * kick; A.hz = 0.12; A.bz -= 0.05 * kick;
+        A.wR = wristFor(wid, 0.3 * kick, A.uRX, A.eR); A.wL = 0;
+      }
+    } else if (wid === 'dinamita') {
+      // lanzar por encima del hombro
+      const K = v => kf(t, T4(v, 0.4, 0.6));
+      A.uRX = K([-0.6, -2.7, -0.7, -0.4]); A.eR = K([-1.0, -1.5, -0.1, -0.6]); A.uRZ = K([0.2, 0.35, 0.1, 0.15]);
+      A.uLX = K([-0.3, -1.0, -0.2, -0.2]); A.uLZ = K([-0.2, -0.5, -0.1, -0.15]);
+      A.sy = K([0, 0.5, -0.45, -0.1]); A.sx = K([0, -0.2, 0.3, 0.1]);
+      if (standing) { A.lR = K([0, -0.3, -0.4, -0.2]); A.lL = K([0, 0.2, 0.3, 0.15]); A.kL = K([0.1, 0.3, 0.4, 0.2]); }
+    } else if (bow) {
       const p = smooth(Math.min(1, t / 0.25)), rel = t > 0.7 ? smooth((t - 0.7) / 0.3) : 0;
       A.uLX = -1.55 * p; A.uLZ = -0.05; A.eL = -0.05; A.wL = 0;
       A.uRX = -1.5 * p + 0.3 * rel; A.uRZ = 0.25; A.eR = -1.6 * p + 0.5 * rel; A.sy = -0.4 * p; A.hy = 0.35 * p; A.sx = 0.05;
@@ -334,6 +443,15 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
       }
     }
     for (const k in P) P[k] = lerp(P[k], A[k], m._wAtk);
+  }
+  // --- recargar el arma de fuego (m.reload: 0..1 mientras recarga, -1 si no) ---
+  if (m._wRel === undefined) m._wRel = 0;
+  m._wRel = approach(m._wRel, gun && m.reload >= 0 ? 1 : 0, 14, dt);
+  if (m._wRel > 0.001) {
+    const k = m._wRel, jig = Math.sin(now * 22) * 0.12;
+    const A = { ...P, uRX: -0.65, eR: -1.45, uRZ: 0.25, uLX: -0.85 + jig, eL: -1.55, uLZ: 0.45, hx: 0.3, sx: P.sx + 0.08 };
+    A.wR = wristFor(wid, 1.1, A.uRX, A.eR);
+    for (const key in P) P[key] = lerp(P[key], A[key], k);
   }
   // --- capa 3: en el aire ---
   if (m._wAir > 0.001) {

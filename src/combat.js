@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import { toonMat, addOutline, OUTLINE } from './toon.js';
 import { G } from './state.js';
-import { heightAt } from './world.js';
+import { heightAt, isWall, blastObjects } from './world.js';
+import { alertNoise } from './creatures.js';
 import { R, playerHurtFx, respawn } from './player.js';
-import { ARMORS } from './data.js';
+import { ARMORS, RES } from './data.js';
 import { rnd } from './noise.js';
 
 const projs = [], teles = [], waves = [], parts = [], floats = [];
@@ -60,6 +61,58 @@ export function spawnArrow(pos, dir, dmg, speed, fx = null) {
   if (fx) { const tip = new THREE.Mesh(tipGeo, arrowMats[fx]); tip.position.z = 0.42; m.add(tip); }
   const l = Math.hypot(dir.x, dir.y, dir.z);
   projs.push({ kind: 'arrow', m, fx, x: pos.x, y: pos.y, z: pos.z, vx: dir.x / l * speed, vy: dir.y / l * speed, vz: dir.z / l * speed, dmg, life: 2.5, trail: 0 });
+}
+// Bala: muy rápida, sin caer. hostile = disparada por un forajido (daña al jugador; rodando se esquiva)
+const bulletGeo = new THREE.BoxGeometry(0.05, 0.05, 1.1);
+const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.85 });
+const hostileMat = new THREE.MeshBasicMaterial({ color: 0xff7040, transparent: true, opacity: 0.9 });
+export function spawnBullet(pos, dir, dmg, range, opts = {}) {
+  const m = new THREE.Mesh(bulletGeo, opts.hostile ? hostileMat : bulletMat); G.scene.add(m);
+  const l = Math.hypot(dir.x, dir.y, dir.z), speed = opts.hostile ? 38 : 75;
+  projs.push({ kind: 'bullet', m, hostile: !!opts.hostile, kb: !!opts.kb, x: pos.x, y: pos.y, z: pos.z, vx: dir.x / l * speed, vy: dir.y / l * speed, vz: dir.z / l * speed, dmg, life: range / speed });
+}
+// Fogonazo y humo en la boca del cañón
+let flashLight = null;
+export function muzzleFx(p, dir, size = 1) {
+  burst({ x: p.x + dir.x * 0.3, y: p.y, z: p.z + dir.z * 0.3 }, '#ffd36a', Math.round(3 * size));
+  smoke(p, Math.round(3 * size));
+  if (!flashLight) { flashLight = new THREE.PointLight(0xffc060, 0, 9, 2); G.scene.add(flashLight); }
+  flashLight.position.set(p.x, p.y, p.z); flashLight.intensity = 6 * size;
+}
+function smoke(p, n, spread = 0.3, col = '#d8d2c6') {
+  if (!partGeo) partGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+  let m = partMats.get('smoke' + col); if (!m) { m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.7 }); partMats.set('smoke' + col, m); }
+  for (let i = 0; i < n && parts.length < 180; i++) {
+    const me = new THREE.Mesh(partGeo, m); me.position.set(p.x + rnd(-spread, spread), p.y + rnd(-spread, spread), p.z + rnd(-spread, spread)); me.scale.setScalar(rnd(1.5, 3)); G.scene.add(me);
+    parts.push({ me, vx: rnd(-0.6, 0.6), vy: rnd(0.6, 1.6), vz: rnd(-0.6, 0.6), t: rnd(0.6, 1.1), smoke: true });
+  }
+}
+// Dinamita: vuela en parábola, chisporrotea en el suelo (con aviso rojo) y explota
+const tntGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.32, 6), tntMat = toonMat('#c4342a');
+export function spawnTnt(from, tx, tz, dmg) {
+  const m = new THREE.Mesh(tntGeo, tntMat); m.castShadow = true; G.scene.add(m);
+  const T = 0.75, ty = heightAt(tx, tz) + 0.1, vy = (ty - from.y + 0.5 * 14 * T * T) / T;
+  projs.push({ kind: 'tnt', m, x: from.x, y: from.y, z: from.z, vx: (tx - from.x) / T, vy, vz: (tz - from.z) / T, dmg, life: T, tx, tz, fuse: -1 });
+}
+export function explode(x, z, dmg, rad = 4.5) {
+  const y = heightAt(x, z), P = G.P;
+  burst({ x, y: y + 0.6, z }, '#ff9a30', 18); burst({ x, y: y + 0.6, z }, '#ffe08a', 10); smoke({ x, y: y + 1, z }, 14, 1.4, '#6a625a');
+  shockwaveFx(x, z, rad); G.shake = Math.max(G.shake, 0.7); G.hitstop = 0.06;
+  if (!flashLight) { flashLight = new THREE.PointLight(0xffc060, 0, 9, 2); G.scene.add(flashLight); }
+  flashLight.position.set(x, y + 2, z); flashLight.distance = 18; flashLight.intensity = 14;
+  for (const e of enemies()) {
+    const d = Math.hypot(e.x - x, e.z - z) - e.r;
+    if (d < rad) damageEnemy(e, dmg * (1 - Math.max(0, d) / rad * 0.5), { x, z }, { heavy: true, gun: true, burn: 2 });
+  }
+  const dp = Math.hypot(P.x - x, P.z - z);
+  if (dp < rad) hurtPlayer(28 * (1 - dp / rad * 0.5), { x, z }, { kb: 3 });
+  const got = blastObjects(x, z, rad * 0.8);
+  if (got.length) {
+    const sum = {}; for (const k of got) sum[k] = (sum[k] || 0) + 2;
+    for (const k in sum) P.inv[k] += sum[k];
+    floatText({ x, y: y + 2, z }, Object.entries(sum).map(([k, v]) => `+${v} ${k}`).join('  '), 'good');
+  }
+  alertNoise(x, z, 40);
 }
 // Onda solo visual (aterrizaje del ataque en salto)
 export function shockwaveFx(x, z, r) {
@@ -123,10 +176,33 @@ export function updateCombat(dt) {
   const P = G.P;
   for (let i = projs.length - 1; i >= 0; i--) {
     const p = projs[i]; p.life -= dt;
-    p.vy -= (p.kind === 'arrow' ? 4 : 14) * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    if (p.kind === 'tnt' && p.fuse >= 0) { // en el suelo, con la mecha encendida
+      p.fuse -= dt; if (Math.random() < dt * 30) burst({ x: p.x, y: p.y + 0.2, z: p.z }, '#ffd36a', 1);
+      if (p.fuse <= 0) { removeTele(p.tele); G.scene.remove(p.m); projs.splice(i, 1); explode(p.x, p.z, p.dmg); }
+      continue;
+    }
+    const ox = p.x, oy = p.y, oz = p.z;
+    p.vy -= (p.kind === 'arrow' ? 4 : p.kind === 'bullet' ? 0 : 14) * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
     p.m.position.set(p.x, p.y, p.z);
     let done = p.life <= 0;
-    if (p.kind === 'arrow') {
+    if (p.kind === 'bullet') {
+      p.m.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
+      // comprobar todo el tramo recorrido en este fotograma (las balas son muy rápidas)
+      const sx = p.x - ox, sz = p.z - oz, sl = sx * sx + sz * sz || 1;
+      const hitT = (cx, cz, r) => { const t = Math.max(0, Math.min(1, ((cx - ox) * sx + (cz - oz) * sz) / sl)); return Math.hypot(ox + sx * t - cx, oz + sz * t - cz) < r ? t : -1; };
+      if (p.hostile) {
+        const t = hitT(P.x, P.z, 0.5), y = oy + (p.y - oy) * Math.max(0, t);
+        if (t >= 0 && y > P.y && y < P.y + 2) { hurtPlayer(p.dmg, { x: ox, z: oz }, { kb: 0.6 }); done = true; }
+      } else for (const e of enemies()) {
+        const t = hitT(e.x, e.z, e.r + 0.25); if (t < 0) continue;
+        const y = oy + (p.y - oy) * t, ey = e.y || 0;
+        if (y > ey - 0.3 && y < ey + (e.h || 1.4) + 0.6) { damageEnemy(e, p.dmg, { x: ox, z: oz }, { gun: true, heavy: p.kb }); done = true; break; }
+      }
+      if (p.y < heightAt(p.x, p.z) || isWall(p.x, p.z)) { done = true; burst({ x: p.x, y: Math.max(p.y, heightAt(p.x, p.z) + 0.1), z: p.z }, '#b8ae9c', 2); }
+    } else if (p.kind === 'tnt') {
+      p.m.rotation.x += dt * 9;
+      if (done) { p.x = p.tx; p.z = p.tz; p.y = heightAt(p.tx, p.tz) + 0.08; p.m.position.set(p.x, p.y, p.z); p.m.rotation.set(Math.PI / 2, 0, 0.4); p.fuse = 1.1; p.tele = telegraph({ x: p.x, z: p.z, r: 4.5, dur: 1.1 }); continue; }
+    } else if (p.kind === 'arrow') {
       p.m.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
       if (p.fx && (p.trail -= dt) <= 0) { p.trail = 0.05; burst({ x: p.x, y: p.y, z: p.z }, p.fx === 'fire' ? '#ffb03a' : '#7be05a', 1); }
       for (const e of enemies()) {
@@ -162,10 +238,12 @@ export function updateCombat(dt) {
     if (w.r >= w.maxR) { G.scene.remove(w.m); waves.splice(i, 1); }
   }
   for (let i = parts.length - 1; i >= 0; i--) {
-    const p = parts[i]; p.t -= dt; p.vy -= 14 * dt;
+    const p = parts[i]; p.t -= dt; p.vy -= (p.smoke ? -0.5 : 14) * dt;
+    if (p.smoke) p.me.scale.multiplyScalar(1 + dt * 0.8);
     p.me.position.x += p.vx * dt; p.me.position.y += p.vy * dt; p.me.position.z += p.vz * dt; p.me.rotation.x += dt * 8;
     if (p.t <= 0) { G.scene.remove(p.me); parts.splice(i, 1); }
   }
+  if (flashLight && flashLight.intensity > 0) flashLight.intensity = Math.max(0, flashLight.intensity - dt * 60);
   const W = innerWidth, H = innerHeight;
   for (let i = floats.length - 1; i >= 0; i--) {
     const f = floats[i]; f.t += dt;

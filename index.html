@@ -11,28 +11,29 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-  "./src/biomes.js": "./src/biomes.js?v=5",
-  "./src/boss.js": "./src/boss.js?v=5",
-  "./src/combat.js": "./src/combat.js?v=5",
-  "./src/crafting.js": "./src/crafting.js?v=5",
-  "./src/creatures.js": "./src/creatures.js?v=5",
-  "./src/data.js": "./src/data.js?v=5",
-  "./src/input.js": "./src/input.js?v=5",
-  "./src/main.js": "./src/main.js?v=5",
-  "./src/models.js": "./src/models.js?v=5",
-  "./src/noise.js": "./src/noise.js?v=5",
-  "./src/player.js": "./src/player.js?v=5",
-  "./src/save.js": "./src/save.js?v=5",
-  "./src/state.js": "./src/state.js?v=5",
-  "./src/survival.js": "./src/survival.js?v=5",
-  "./src/toon.js": "./src/toon.js?v=5",
-  "./src/ui.js": "./src/ui.js?v=5",
-  "./src/world.js": "./src/world.js?v=5"
+  "./src/biomes.js": "./src/biomes.js?v=6",
+  "./src/boss.js": "./src/boss.js?v=6",
+  "./src/combat.js": "./src/combat.js?v=6",
+  "./src/crafting.js": "./src/crafting.js?v=6",
+  "./src/creatures.js": "./src/creatures.js?v=6",
+  "./src/data.js": "./src/data.js?v=6",
+  "./src/input.js": "./src/input.js?v=6",
+  "./src/lore.js": "./src/lore.js?v=6",
+  "./src/main.js": "./src/main.js?v=6",
+  "./src/models.js": "./src/models.js?v=6",
+  "./src/noise.js": "./src/noise.js?v=6",
+  "./src/player.js": "./src/player.js?v=6",
+  "./src/save.js": "./src/save.js?v=6",
+  "./src/state.js": "./src/state.js?v=6",
+  "./src/survival.js": "./src/survival.js?v=6",
+  "./src/toon.js": "./src/toon.js?v=6",
+  "./src/ui.js": "./src/ui.js?v=6",
+  "./src/world.js": "./src/world.js?v=6"
 } }
 </script>
 </head>
@@ -87,7 +88,7 @@
     <header>
       <div class="eyebrow">Monster Earth · Cinco territorios unidos por el tren</div>
       <h1 class="m-title">Tierra de <span>Monstruos</span></h1>
-      <p class="m-sub">Sobrevive en la Jungla, el Desierto, las Montañas, los Lagos y las Cuevas. Derrota a sus cinco guardianes y une los territorios con vías de tren.</p>
+      <p class="m-sub intro">Hace siglos, un tren unía las cinco tierras de Monster Earth. Un día la línea se rompió y las bestias despertaron. Ahora la Compañía Hierro y Vapor busca pioneros valientes para tender la vía de nuevo. Te prometieron una fortuna. Te dieron un revólver oxidado y seis balas. <b>Nadie te habló de los monstruos.</b></p>
     </header>
     <section class="card" aria-label="Editor de personaje">
       <h3>Tu explorador</h3>
@@ -115,6 +116,8 @@
         <li><b>Fauna:</b> los monos roban fruta, las panteras acechan de noche (la antorcha las aleja) y los tigres defienden su territorio. Cada territorio tiene sus propios animales.</li>
         <li><b>Territorios y tren:</b> vence al guardián de un territorio y tiende la vía al siguiente desde el mercado (pestaña Vías). Orden: Jungla, Desierto, Montañas, Lagos y Cuevas. Puedes volver en tren cuando quieras.</li>
         <li><b>Peligros:</b> en el Desierto el calor (turbante y oasis), en las Montañas el frío (abrigo y hogueras), en los Lagos ahogarse al nadar en aguas profundas (flotador) y en las Cuevas la oscuridad (antorcha).</li>
+        <li><b>Armas de fuego:</b> empiezas con un revólver de 6 balas. Toca Atacar para disparar y el botón de munición para recargar. La escopeta (Desierto), el rifle y la dinamita (Montañas) se compran en las estaciones. Fabrica pólvora con azufre (sale de las rocas fuera de la Jungla) y madera en la hoguera, y con ella balas, cartuchos y dinamita en la mesa. Con lluvia la pólvora mojada puede fallar, el ruido atrae a las fieras y las balas enfurecen a los guardianes.</li>
+        <li><b>El sheriff:</b> está junto al tablón de SE BUSCA de cada estación. Cobra allí la recompensa por cada guardián, lee los telegramas de la Compañía y las notas que encuentres junto a las ruinas. Cuidado con los Forajidos del Cañón Rojo: cuando apuntan, una línea roja marca el disparo.</li>
         <li><b>Monedas:</b> jade, oro, cristal de hielo, perlas y gemas. Cada mercado cobra en la suya; en la pestaña Cambio puedes cambiar las demás.</li>
       </ul>
     </details>
@@ -123,6 +126,6 @@
 </div>
 <div id="loading">Cargando…</div>
 <script>try { const t = sessionStorage.getItem('tdm3d-travel'); if (t) document.getElementById('loading').textContent = 'Viajando en tren a ' + t + '…'; } catch (e) { }</script>
-<script type="module" src="./src/main.js?v=5"></script>
+<script type="module" src="./src/main.js?v=6"></script>
 </body>
 </html>

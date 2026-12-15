@@ -2,12 +2,13 @@
 import * as THREE from 'three';
 import { G, isNight } from './state.js';
 import { input, took, keyLook } from './input.js';
-import { CLASSES, WEAPONS, STATION_POS, WORLD, ARMORS, WEAPON_LVL, RES, TROPHIES } from './data.js';
+import { CLASSES, WEAPONS, STATION_POS, WORLD, ARMORS, WEAPON_LVL, RES, TROPHIES, GUNS } from './data.js';
 import { biome, COINS, coinName } from './biomes.js';
 import { buildHumanoid, setWeapon, setArmor, animHumanoid, flash } from './models.js';
-import { heightAt, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName } from './world.js';
-import { enemies, damageEnemy, spawnArrow, burst, floatText, shockwaveFx, playerDied } from './combat.js';
-import { toast, openStation, openCamp, openBag } from './ui.js';
+import { heightAt, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName, sheriff, rosa, notePos } from './world.js';
+import { enemies, damageEnemy, spawnArrow, spawnBullet, spawnTnt, muzzleFx, burst, floatText, shockwaveFx, playerDied } from './combat.js';
+import { alertNoise } from './creatures.js';
+import { toast, openStation, openCamp, openBag, openSheriff, openNote, openRosa, sendTelegram } from './ui.js';
 import { drink, eatBest, drinkAny } from './survival.js';
 import { clamp, angDiff, rnd } from './noise.js';
 
@@ -20,13 +21,13 @@ export function newPlayer(look, pos) {
   return {
     x: pos.x, z: pos.z, y: 0, yaw: 0, name: look.name, cls: look.cls, skin: look.skin, outfit: look.outfit,
     hp: cl.hp, maxHp: cl.hp, stamina: 100, hunger: 85, thirst: 80, temp: 50, wet: 0,
-    inv: { madera: 0, piedra: 0, liana: 0, fibra: 0, hierba: 0, obsidiana: 0, fruta: 3, carne: 0, asada: 1, piel: 0, venda: 1, antidoto: 0, botiquin: 0, flechas: look.cls === 'cazador' ? 20 : 0, colmillo: 0, ...NEW_INV },
-    classWpn: true, cur: { jade: 5, oro: 0, hielo: 0, perla: 0, gema: 0 }, weapons: ['punos', cl.weapon], weapon: cl.weapon, tools: look.cls === 'explorador' ? { hacha: true } : {}, items: {}, water: 0,
+    inv: { madera: 0, piedra: 0, liana: 0, fibra: 0, hierba: 0, obsidiana: 0, fruta: 3, carne: 0, asada: 1, piel: 0, venda: 1, antidoto: 0, botiquin: 0, flechas: look.cls === 'cazador' ? 20 : 0, colmillo: 0, ...NEW_INV, balas: 6 },
+    classWpn: true, western: true, mag: { revolver: 6 }, cur: { jade: 5, oro: 0, hielo: 0, perla: 0, gema: 0 }, weapons: ['punos', cl.weapon, 'revolver'], weapon: cl.weapon, tools: look.cls === 'explorador' ? { hacha: true } : {}, items: {}, water: 0,
     status: { veneno: 0, sangrado: 0 },
     wlvl: {}, armors: [], armor: null, ammo: 'flechas',
   };
 }
-const NEW_INV = { botella: 0, botellaAgua: 0, botellaVeneno: 0, flechasFuego: 0, flechasVeneno: 0, vendaMomia: 0, pielYeti: 0, escama: 0, ala: 0 };
+const NEW_INV = { botella: 0, botellaAgua: 0, botellaVeneno: 0, flechasFuego: 0, flechasVeneno: 0, vendaMomia: 0, pielYeti: 0, escama: 0, ala: 0, balas: 0, cartuchos: 0, polvora: 0, azufre: 0, dinamita: 0 };
 // Monedas: cada territorio usa la suya (jade, oro, hielo, perlas, gemas)
 export const coinKey = () => biome().coin;
 export const money = (k = coinKey()) => (G.P.cur && G.P.cur[k]) || 0;
@@ -40,7 +41,7 @@ const armorSt = () => (G.P.armor ? ARMORS[G.P.armor].st : 1); // energía extra 
 // Parte "viva" (no se guarda): modelo, timers de combate...
 export const R = { model: null, iframes: 0, roll: 0, rollX: 0, rollZ: 0, atk: null, charge: 0, cd: 0, lock: null, walk: 0, stDelay: 0,
   harvCd: 0, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, hurtT: 0, ctx: null, moveX: 0, moveZ: 0, speed: 0,
-  air: false, vy: 0, plunge: false };
+  air: false, vy: 0, plunge: false, reloadT: 0, reloadDur: 1, reloadGun: null, aimT: 0, autoReload: 0 };
 
 export function spawnPlayerModel() {
   const P = G.P;
@@ -58,10 +59,14 @@ export function spawnPlayerModel() {
   if (!P.cur) { P.cur = { jade: P.jade || 0, oro: 0, hielo: 0, perla: 0, gema: 0 }; delete P.jade; }
   for (const k in COINS) if (typeof P.cur[k] !== 'number') P.cur[k] = 0;
   if (!P.wlvl) P.wlvl = {}; if (!P.armors) P.armors = []; if (P.armor === undefined) P.armor = null; if (!P.ammo) P.ammo = 'flechas';
-  R.model = buildHumanoid({ skin: P.skin, outfit: P.outfit, hat: CLASSES[P.cls].hat });
+  // partidas de antes del Oeste: la Compañía te entrega un revólver y seis balas
+  if (!P.western) { P.western = true; if (!P.weapons.includes('revolver')) P.weapons.push('revolver'); P.mag = { revolver: 6 }; P.inv.balas += 6; }
+  if (!P.mag) P.mag = {};
+  if (!G.lore.tele.length) setTimeout(() => sendTelegram('inicio'), 3500);
+  R.model = buildHumanoid({ skin: P.skin, outfit: P.outfit, hat: CLASSES[P.cls].hat, headwear: 'cowboy', felt: CLASSES[P.cls].felt, vest: '#5a3a26', bandana: 'neck', holster: true });
   G.scene.add(R.model.group); setWeapon(R.model, P.weapon, weaponLvl(P.weapon)); setArmor(R.model, P.armor);
   if (!torch) { torch = new THREE.PointLight(0xffa040, 0, 16, 1.6); G.scene.add(torch); }
-  Object.assign(R, { iframes: 0, roll: 0, atk: null, charge: 0, cd: 0, lock: null, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, air: false, vy: 0, plunge: false });
+  Object.assign(R, { iframes: 0, roll: 0, atk: null, charge: 0, cd: 0, lock: null, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, air: false, vy: 0, plunge: false, reloadT: 0, aimT: 0, autoReload: 0 });
   cam.yaw = Math.PI; // mira hacia +z al empezar
 }
 
@@ -155,13 +160,17 @@ export function updatePlayer(dt) {
   if (took('bag')) openBag();
   if (took('eat')) eatBest();
   if (took('drink')) drinkAny();
-  if (took('ammo')) cycleAmmo();
+  if (took('ammo')) { if (WEAPONS[P.weapon].gun) startReload(true); else cycleAmmo(); }
+  updateGuns(dt);
 
   // modelo
   m.group.position.set(P.x, P.y, P.z); m.group.rotation.y = P.yaw;
   m.group.visible = G.camMode === 'third';
-  const atkP = R.plunge ? 0.38 : R.atk ? R.atk.t / R.atk.dur : (input.atk && R.charge > 0.1 ? 0.35 : -1);
+  const isGun = WEAPONS[P.weapon].gun;
+  const atkP = R.plunge ? 0.38 : R.atk ? R.atk.t / R.atk.dur : isGun ? (R.aimT > 0 ? 0.99 : -1) : (input.atk && R.charge > 0.1 ? 0.35 : -1);
   m.hurt = R.hurtT;
+  m.reload = R.reloadT > 0 ? 1 - R.reloadT / R.reloadDur : -1;
+  if (m.holsterGun) m.holsterGun.visible = P.weapons.includes('revolver') && P.weapon !== 'revolver';
   animHumanoid(m, R.walk, R.air ? 0 : R.speed, atkP, R.plunge || (R.atk ? R.atk.heavy : R.charge > 0.45), R.roll > 0 ? 1 - R.roll / 0.42 : 0, R.air ? 1 : 0);
   flash(m, R.hurtT > 0 ? R.hurtT * 3 : (R.charge > 0.45 ? 0.25 + Math.sin(performance.now() / 60) * 0.15 : 0), R.charge > 0.45 && R.hurtT <= 0 ? 0xffc040 : 0xff3b2a);
   // antorcha
@@ -193,6 +202,7 @@ function updateCamera(dt) {
 function startAttack() {
   const P = G.P, w = WEAPONS[P.weapon];
   if (R.cd > 0 || R.roll > 0 || R.atk || R.plunge) return;
+  if (R.reloadT > 0) { floatText(P, 'Recargando…', 'bad'); return; }
   // ataque en salto: caes golpeando el suelo (no con el arco)
   if (R.air && !w.ranged) {
     if (P.stamina < 12) { floatText(P, 'Sin energía', 'bad'); return; }
@@ -200,6 +210,8 @@ function startAttack() {
     const tgt = R.lock || aimTarget(5); if (tgt) P.yaw = Math.atan2(tgt.x - P.x, tgt.z - P.z);
     return;
   }
+  if (w.gun) return fireGun(w);
+  if (w.throw) return throwTnt(w);
   const heavy = R.charge > 0.45 && P.stamina >= 18;
   const cost = heavy ? 18 : 6;
   if (P.stamina < cost) { floatText(P, 'Sin energía', 'bad'); return; }
@@ -223,6 +235,74 @@ function startAttack() {
   }
   R.atk = { t: 0, dur: heavy ? 0.5 : 0.3, heavy, hit: false };
   R.cd = w.cd + (heavy ? 0.15 : 0);
+}
+/* ---------------- Armas de fuego ---------------- */
+const gunMul = () => (G.P.cls === 'cazador' ? 1.15 : 1);
+function aimAt(range) {
+  const P = G.P, tgt = R.lock || aimTarget(range);
+  if (tgt && G.camMode === 'third') P.yaw = Math.atan2(tgt.x - P.x, tgt.z - P.z);
+  let dx = Math.sin(P.yaw), dz = Math.cos(P.yaw), dy = 0;
+  if (G.camMode === 'first') { const cp = Math.cos(cam.fpPitch); dx *= cp; dz *= cp; dy = Math.sin(cam.fpPitch); }
+  else if (tgt) { const d = Math.hypot(tgt.x - P.x, tgt.z - P.z); dy = ((tgt.y || 0) + Math.min(1.2, (tgt.h || 1.4) * 0.6) - (P.y + 1.45)) / Math.max(d, 1); }
+  return { dx, dy, dz, tgt };
+}
+function fireGun(w) {
+  const P = G.P, id = P.weapon;
+  if (!(P.mag[id] > 0)) { startReload(true); return; }
+  P.mag[id]--;
+  R.atk = { t: 0, dur: 0.3, heavy: false, hit: true }; R.aimT = 1.1;
+  R.cd = w.cd * (P.cls === 'superviviente' ? 0.85 : 1);
+  const { dx, dy, dz } = aimAt(w.reach), muzzle = { x: P.x + dx * 0.9 + Math.cos(P.yaw) * 0.1, y: P.y + 1.42, z: P.z + dz * 0.9 - Math.sin(P.yaw) * 0.1 };
+  // la pólvora mojada puede fallar (lluvia, nadar)
+  const wetChance = P.wet > 8 ? 0.08 + P.wet / 30 * 0.32 : 0;
+  if (Math.random() < wetChance) { floatText({ x: P.x, y: P.y + 2.2, z: P.z }, '¡Pólvora mojada!', 'bad'); burst(muzzle, '#bdb6aa', 3); R.cd = 0.5; return; }
+  const spread = w.spread * (P.cls === 'cazador' ? 0.5 : 1), n = w.pellets || 1;
+  for (let i = 0; i < n; i++) {
+    const a = rnd(-spread, spread), ca = Math.cos(a), sa = Math.sin(a);
+    const ddx = dx * ca + dz * sa, ddz = -dx * sa + dz * ca, ddy = dy + rnd(-spread, spread) * 0.5;
+    spawnBullet(muzzle, { x: ddx, y: ddy, z: ddz }, weaponDmg(id) * C().dmg * gunMul() * (i === 0 ? consumePower() : 1), w.reach, { kb: id === 'escopeta' });
+  }
+  muzzleFx(muzzle, { x: dx, y: dy, z: dz }, id === 'revolver' ? 1 : 1.6);
+  G.shake = Math.max(G.shake, id === 'revolver' ? 0.1 : 0.22);
+  alertNoise(P.x, P.z, w.noise);
+  if (P.mag[id] === 0 && P.inv[w.ammo] > 0) R.autoReload = 0.35;
+}
+export function startReload(manual = false) {
+  const P = G.P, id = P.weapon, w = WEAPONS[id];
+  if (!w.gun || R.reloadT > 0) return;
+  if ((P.mag[id] || 0) >= w.cap) { if (manual) floatText({ x: P.x, y: P.y + 2.2, z: P.z }, 'Arma cargada', ''); return; }
+  if (!(P.inv[w.ammo] > 0)) { toast(`No te quedan ${RES[w.ammo].toLowerCase()}. Cómpralas en la estación o fabrícalas con pólvora.`, 'bad'); return; }
+  R.reloadDur = R.reloadT = w.reload * (P.cls === 'explorador' ? 0.6 : 1); R.reloadGun = id;
+}
+function updateGuns(dt) {
+  const P = G.P;
+  R.aimT -= dt;
+  if (R.autoReload > 0) { R.autoReload -= dt; if (R.autoReload <= 0) startReload(); }
+  if (R.reloadT > 0) {
+    if (R.reloadGun !== P.weapon) R.reloadT = 0; // cambiar de arma cancela la recarga
+    else {
+      R.reloadT -= dt;
+      if (R.reloadT <= 0) {
+        const w = WEAPONS[P.weapon], n = Math.min(w.cap - (P.mag[P.weapon] || 0), P.inv[w.ammo]);
+        P.mag[P.weapon] = (P.mag[P.weapon] || 0) + n; P.inv[w.ammo] -= n; R.reloadT = 0;
+      }
+    }
+  }
+  // la dinamita aparece entre tus armas cuando tienes alguna
+  const hasT = P.weapons.includes('dinamita');
+  if (P.inv.dinamita > 0 && !hasT) P.weapons.push('dinamita');
+  if (P.inv.dinamita <= 0 && hasT && !R.atk) { P.weapons = P.weapons.filter(w => w !== 'dinamita'); if (P.weapon === 'dinamita') equip(P.weapons[P.weapons.length - 1]); }
+}
+function throwTnt(w) {
+  const P = G.P;
+  if (!(P.inv.dinamita > 0)) { toast('No te queda dinamita.', 'bad'); return; }
+  const tgt = R.lock || aimTarget(w.reach);
+  if (tgt) P.yaw = Math.atan2(tgt.x - P.x, tgt.z - P.z);
+  const d = tgt ? Math.min(w.reach, Math.hypot(tgt.x - P.x, tgt.z - P.z)) : 9;
+  const tx = P.x + Math.sin(P.yaw) * d, tz = P.z + Math.cos(P.yaw) * d;
+  P.inv.dinamita--;
+  R.atk = { t: 0, dur: 0.45, heavy: false, hit: true }; R.cd = w.cd;
+  setTimeout(() => spawnTnt({ x: P.x + Math.sin(P.yaw) * 0.5, y: P.y + 1.9, z: P.z + Math.cos(P.yaw) * 0.5 }, tx, tz, w.dmg * C().dmg), 200);
 }
 // Aterrizaje del ataque en salto: golpe en área alrededor
 function landPlunge() {
@@ -271,7 +351,12 @@ const VERB = { arbol: 'Talar', gigante: 'Talar', banano: 'Coger fruta', helecho:
 const TREES = ['arbol', 'gigante', 'palmera', 'pino', 'sauce', 'setaGigante'], PLANTS = ['helecho', 'matorral', 'hierbaAlta', 'juncos', 'musgo'];
 function context() {
   const P = G.P;
-  if (merchant && Math.hypot(P.x - merchant.group.position.x, P.z - merchant.group.position.z) < 4.2) return { type: 'station', label: 'Mercado' };
+  const dSh = sheriff ? Math.hypot(P.x - sheriff.group.position.x, P.z - sheriff.group.position.z) : 99;
+  const dMe = merchant ? Math.hypot(P.x - merchant.group.position.x, P.z - merchant.group.position.z) : 99;
+  if (dSh < 3 && dSh < dMe) return { type: 'sheriff', label: 'Sheriff' };
+  if (dMe < 4.2) return { type: 'station', label: 'Mercado' };
+  if (rosa && Math.hypot(P.x - rosa.group.position.x, P.z - rosa.group.position.z) < 3.2) return { type: 'rosa', label: 'Hablar' };
+  if (notePos && Math.hypot(P.x - notePos.x, P.z - notePos.z) < 2.4) return { type: 'note', label: 'Leer nota' };
   if (G.camp && Math.hypot(P.x - G.camp.x, P.z - G.camp.z) < 3.2) return { type: 'camp', label: 'Campa­mento' };
   let best = null, bd = 99;
   const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
@@ -290,6 +375,9 @@ function doAction() {
   const c = R.ctx, P = G.P; if (!c || !c.type) return;
   if (c.type === 'station') { input.act = false; G.stats.visited = true; openStation(); return; }
   if (c.type === 'camp') { input.act = false; openCamp(); return; }
+  if (c.type === 'sheriff') { input.act = false; G.stats.visited = true; openSheriff(); return; }
+  if (c.type === 'rosa') { input.act = false; openRosa(); return; }
+  if (c.type === 'note') { input.act = false; openNote(); return; }
   if (c.type === 'water') {
     input.act = false; drink(); R.harvCd = 0.6;
     if (P.inv.botella > 0) { const n = P.inv.botella; P.inv.botella = 0; P.inv.botellaAgua += n; toast(`Llenas ${n} botella${n > 1 ? 's' : ''} de agua.`, 'good'); }
@@ -313,6 +401,7 @@ function doAction() {
   if (TREES.includes(res.kind) && Math.random() < 0.4) got.push(['liana', 1 * dbl]);
   if (PLANTS.includes(res.kind) && Math.random() < 0.35) got.push(['hierba', 1 * dbl]);
   if (res.kind === 'cactus') { P.thirst = Math.min(100, P.thirst + 8); }
+  if (res.give === 'piedra' && G.biome !== 'jungla' && Math.random() < 0.35) got.push(['azufre', 1]);
   if (res.kind === 'venenosa') got[0][1] = 2 * dbl;
   for (const [k, v] of got) { P.inv[k] += v; G.stats.gathered += v; }
   floatText({ x: c.o.x, y: P.y + 1.5, z: c.o.z }, got.map(([k, v]) => `+${v} ${k}`).join('  '), 'good');
@@ -333,7 +422,8 @@ export function cycleWeapon() {
   const P = G.P, i = P.weapons.indexOf(P.weapon);
   P.weapon = P.weapons[(i + 1) % P.weapons.length]; setWeapon(R.model, P.weapon, weaponLvl(P.weapon));
   const lv = weaponLvl(P.weapon) > 1 ? ` nv ${weaponLvl(P.weapon)}` : '';
-  toast(`Arma: ${WEAPONS[P.weapon].n}${lv}${P.weapon === 'arco' ? ` (${P.inv[P.ammo]} ${RES[P.ammo].toLowerCase()})` : ''}`);
+  const W = WEAPONS[P.weapon];
+  toast(`Arma: ${W.n}${lv}${P.weapon === 'arco' ? ` (${P.inv[P.ammo]} ${RES[P.ammo].toLowerCase()})` : W.gun ? ` (${P.mag[P.weapon] || 0}/${W.cap} · ${P.inv[W.ammo]} ${RES[W.ammo].toLowerCase()})` : W.throw ? ` (${P.inv.dinamita})` : ''}`);
 }
 export function equip(id) { G.P.weapon = id; setWeapon(R.model, id, weaponLvl(id)); }
 export function refreshWeapon() { setWeapon(R.model, G.P.weapon, weaponLvl(G.P.weapon)); }
@@ -352,6 +442,6 @@ export function respawn() {
   const lost = Math.floor(money() * 0.3);
   P.x = at.x + 1.5; P.z = at.z + 1.5; P.hp = P.maxHp * 0.6; P.hunger = Math.max(P.hunger, 50); P.thirst = Math.max(P.thirst, 50);
   P.temp = 50; P.status.veneno = P.status.sangrado = 0; addMoney(-lost); P.stamina = 100;
-  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; P.y = heightAt(P.x, P.z);
+  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; R.reloadT = 0; P.y = heightAt(P.x, P.z);
   toast(`Has caído… Despiertas en ${G.camp ? 'tu campamento' : 'la estación'}${lost ? ` y has perdido ${lost} de ${coinLabel()}` : ''}.`, 'bad', 5);
 }

@@ -2,10 +2,10 @@
 import { G, isNight } from './state.js';
 import { CREATURES, STATION_POS, ARENA_POS } from './data.js';
 import { biome } from './biomes.js';
-import { buildCat, buildMonkey, buildQuad, buildBug, buildSnake, buildBat, buildFrog, animCreature, flash } from './models.js';
+import { buildCat, buildMonkey, buildQuad, buildBug, buildSnake, buildBat, buildFrog, animCreature, flash, buildHumanoid, animHumanoid, setWeapon } from './models.js';
 import { heightAt, collide, isWater, isWall } from './world.js';
 import { addMoney, coinLabel } from './player.js';
-import { hurtPlayer, floatText, telegraph, removeTele, dotTick } from './combat.js';
+import { hurtPlayer, floatText, telegraph, removeTele, dotTick, spawnBullet, muzzleFx } from './combat.js';
 import { toast } from './ui.js';
 import { mulberry32, angDiff, irnd, rnd } from './noise.js';
 
@@ -18,7 +18,7 @@ class Creature {
     this.r = this.def.r; this.h = this.def.h || 0.9; this.fly = this.def.fly || 0;
     this.hp = this.maxHp = this.def.hp; this.state = 'wander'; this.t = 0; this.walk = 0;
     this.wx = x; this.wz = z; this.flashT = 0; this.bleed = 0; this.kx = 0; this.kz = 0; this.aggro = false; this.alpha = 1;
-    this.model = buildModel(this.def, type);
+    this.model = buildModel(this.def, type); this.human = this.def.model === 'human';
     if (this.def.stealth) { for (const m of this.model.mats) m.transparent = true; this.model.outline.transparent = true; }
     G.scene.add(this.model.group);
   }
@@ -51,7 +51,7 @@ class Creature {
       this.deadT -= dt; const k = 1.2 - this.deadT, x = Math.min(1, k / 0.5) - 1;
       m.group.rotation.z = Math.PI / 2 * (1 + 2.7 * x * x * x + 1.7 * x * x);
       if (k > 0.75) m.group.position.y -= dt * 0.7;
-      m.hurt = 0; animCreature(m, this.walk, 0, 'dead');
+      m.hurt = 0; if (this.human) animHumanoid(m, this.walk, 0, -1, false, 0); else animCreature(m, this.walk, 0, 'dead');
       if (this.deadT <= 0) this.remove = true; return;
     }
     this.flashT -= dt; this.t -= dt;
@@ -76,7 +76,7 @@ class Creature {
         if (this.t <= 0 || Math.hypot(this.wx - this.x, this.wz - this.z) < 1) { this.t = rnd(2, 6); const a = rnd(0, 6.28), rr = rnd(3, 10); this.wx = this.x + Math.cos(a) * rr; this.wz = this.z + Math.sin(a) * rr; if (this.home) { this.wx = this.home.x + Math.cos(a) * 8; this.wz = this.home.z + Math.sin(a) * 8; } }
         tx = this.wx; tz = this.wz; spd = this.def.spd * 0.3;
         if (beh === 'thief' && P.inv.fruta > 0 && d < 11 && !(this.stoleCd > 0)) this.state = 'steal';
-        if (beh === 'aggr' && d < (this.def.aggroR || 18)) this.state = 'chase';
+        if ((beh === 'aggr' || beh === 'gunman') && d < (this.def.aggroR || 18)) { this.state = 'chase'; if (beh === 'gunman' && !this.shout) { this.shout = true; floatText({ x: this.x, y: this.y + 2.2, z: this.z }, ['¡Ahí está!', '¡Manos arriba!', '¡Por el Cañón Rojo!'][irnd(0, 2)], 'bad'); } }
         if (beh === 'prey' && d < 10) { this.state = 'flee'; this.t = 4; }
         if (beh === 'stalker') { if (hunting && d < (this.def.ambush ? 18 : 30) && !(torchOn && !this.def.ambush)) this.state = 'stalk'; else if (d < 6) this.state = 'chase'; }
         if (beh === 'terr' && Math.hypot(P.x - this.home.x, P.z - this.home.z) < 13) { this.state = 'roar'; this.t = 0.9; floatText({ x: this.x, y: this.y + 1.8, z: this.z }, '¡GRRR!', 'bad'); }
@@ -102,12 +102,37 @@ class Creature {
         pose = 'wind'; this.yaw = toP; if (this.t <= 0) this.state = 'chase';
         break;
       case 'chase':
+        if (beh === 'gunman') { // forajido: guarda la distancia, se mueve de lado y dispara
+          spd = this.def.spd; this.gunCd = (this.gunCd ?? rnd(0.6, 1.4)) - dt;
+          const side = this.side || (this.side = Math.random() < 0.5 ? 1 : -1);
+          if (d > this.def.range) { tx = P.x; tz = P.z; }
+          else if (d < 7) { tx = this.x - dx; tz = this.z - dz; }
+          else { tx = this.x + dz / d * side * 4; tz = this.z - dx / d * side * 4; spd *= 0.55; if (Math.random() < dt * 0.4) this.side = -side; }
+          if (d > 34 && !this.aggro) this.state = 'wander';
+          if (this.gunCd <= 0 && d < this.def.range + 3) {
+            this.state = 'wind'; this.t = this.def.windup; this.aimLock = false; this.yaw = toP;
+            this.tele = telegraph({ x: this.x, z: this.z, len: Math.min(d + 3, 22), w: 0.45, ang: toP, dur: this.def.windup });
+          }
+          break;
+        }
         tx = P.x; tz = P.z; spd = this.def.spd;
         if (this.home && Math.hypot(P.x - this.home.x, P.z - this.home.z) > 26) { this.state = 'home'; break; }
         if (beh === 'stalker' && !this.aggro && d > 20) { this.state = 'wander'; break; }
         if (d < this.def.range + this.r) { this.state = 'wind'; this.t = this.def.windup; this.pounce = false; }
         break;
       case 'wind':
+        if (beh === 'gunman') { // apunta (sigue al jugador hasta el último momento) y dispara
+          if (this.t > this.def.windup * 0.3) this.yaw += angDiff(this.yaw, toP) * Math.min(1, dt * 7);
+          if (this.tele) { this.tele.g.rotation.y = this.yaw; this.tele.g.position.set(this.x, heightAt(this.x, this.z) + 0.12, this.z); }
+          if (this.t <= 0) {
+            const from = { x: this.x + Math.sin(this.yaw) * 0.7, y: this.y + 1.42, z: this.z + Math.cos(this.yaw) * 0.7 };
+            const dir = { x: Math.sin(this.yaw), y: (P.y + 1.1 - from.y) / Math.max(d, 1), z: Math.cos(this.yaw) };
+            spawnBullet(from, dir, this.def.dmg, 26, { hostile: true }); muzzleFx(from, dir, 0.8);
+            removeTele(this.tele); this.tele = null; this.atkT = 0.3;
+            this.state = 'recover'; this.t = 0.45; this.gunCd = rnd(1.4, 2.4);
+          }
+          break;
+        }
         pose = 'wind'; this.yaw += angDiff(this.yaw, toP) * Math.min(1, dt * (this.pounce ? 2 : 6));
         if (this.tele && this.pounce) { this.tele.g.rotation.y = this.yaw; this.tele.g.position.x = this.x; this.tele.g.position.z = this.z; }
         if (this.t <= 0) {
@@ -124,7 +149,7 @@ class Creature {
         if (this.t <= 0) { this.state = 'recover'; this.t = 1.1; this.aggro = true; }
         break;
       case 'recover':
-        tx = this.x - dx; tz = this.z - dz; spd = this.def.spd * 0.25;
+        tx = this.x - dx; tz = this.z - dz; spd = this.def.spd * (beh === 'gunman' ? 0 : 0.25);
         if (this.t <= 0) this.state = 'chase';
         break;
       case 'home':
@@ -149,7 +174,12 @@ class Creature {
     m.group.position.set(this.x, this.y + (pose === 'leap' && !this.fly ? Math.sin((0.45 - this.t) / 0.45 * Math.PI) * 1.2 : 0), this.z);
     m.group.rotation.y = this.yaw;
     m.hurt = this.flashT;
-    animCreature(m, this.walk, Math.min(1, spd / 3), pose);
+    if (this.human) {
+      this.atkT = (this.atkT || 0) - dt;
+      const aiming = this.state === 'wind' || (beh === 'gunman' && this.state !== 'wander' && d < this.def.range + 4);
+      if (this.state === 'wind' || this.state === 'recover') m.group.rotation.y = this.yaw;
+      animHumanoid(m, this.walk * 0.7, Math.min(1, spd / 4), this.atkT > 0 ? 1 - this.atkT / 0.3 : aiming ? 0.99 : -1, false, 0);
+    } else animCreature(m, this.walk, Math.min(1, spd / 3), pose);
     flash(m, this.flashT > 0 ? 1 : pose === 'wind' ? 0.45 : 0, this.flashT > 0 ? 0xffffff : 0xff6a20);
     if (this.def.stealth) {
       const want = this.state === 'stalk' ? Math.max(0.12, Math.min(1, (16 - d) / 14)) : 1;
@@ -161,7 +191,16 @@ class Creature {
   dispose() { G.scene.remove(this.model.group); removeTele(this.tele); }
 }
 
+// Forajido del Cañón Rojo: pañuelo rojo en la cara, sombrero y revólver
+const OUTLAW = [['#7a4a2a', '#2e2620', '#5a3a26'], ['#4a5a6a', '#3a2a1e', '#2a2420'], ['#8a7a5a', '#1e1816', '#6a2a24']];
+function buildOutlaw() {
+  const [outfit, felt, vest] = OUTLAW[irnd(0, OUTLAW.length - 1)];
+  const m = buildHumanoid({ skin: ['#c68a5e', '#e2b28b', '#8a5a3a'][irnd(0, 2)], outfit, hat: '#b02020', pants: '#3a3027', felt, vest, bandana: 'mask', holster: false });
+  setWeapon(m, 'revolver'); m._draw = 0;
+  return m;
+}
 function buildModel(d, type) {
+  if (d.model === 'human') return buildOutlaw();
   if (d.model === 'monkey') return buildMonkey(d.color, d.face, d.sc || 0.9);
   if (d.model === 'cat') return buildCat(type);
   if (d.model === 'quad') return buildQuad(d.look);
@@ -224,5 +263,14 @@ export function updateCreatures(dt) {
     if (!c.summoned && d > 70) c.remove = true;
   }
   for (let i = G.creatures.length - 1; i >= 0; i--) if (G.creatures[i].remove) { G.creatures[i].dispose(); G.creatures.splice(i, 1); }
+}
+// Un disparo o una explosión: las fieras cercanas se enteran (las presas huyen, las demás atacan)
+export function alertNoise(x, z, r) {
+  for (const c of G.creatures) {
+    if (c.dead || Math.hypot(c.x - x, c.z - z) > r) continue;
+    const b = c.def.beh; c.aggro = true;
+    if (b === 'thief' || b === 'prey') { c.state = 'flee'; c.t = 5; }
+    else if (c.state === 'wander' || c.state === 'stalk') c.state = 'chase';
+  }
 }
 export function clearCreatures() { for (const c of G.creatures) c.dispose(); G.creatures.length = 0; }

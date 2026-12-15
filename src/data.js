@@ -6,10 +6,10 @@ export const DAY_LEN = 420; // segundos por día completo
 export const SAVE_KEY = 'tdm3d-v1';
 
 export const CLASSES = {
-  cazador: { n: 'Cazador', d: '+30 % de daño. Las presas sueltan más monedas.', dmg: 1.3, spd: 1, hp: 100, need: 1, yield: 0, skill: 'Golpe certero', sd: 'El siguiente golpe hace triple daño.', hat: '#6b4a2b', weapon: 'arco' },
-  explorador: { n: 'Explorador', d: '+20 % de velocidad y gasta menos energía al esquivar.', dmg: 1, spd: 1.2, hp: 100, need: 1, yield: 0, skill: 'Esprint', sd: 'Corre muy rápido durante 4 s.', hat: '#c9a46a', weapon: 'hacha' },
-  ingeniero: { n: 'Ingeniero', d: 'Recoge +1 de cada recurso. Fabricar cuesta menos.', dmg: 1, spd: 1, hp: 100, need: 1, yield: 1, skill: 'Doble cosecha', sd: 'Recoge el doble durante 12 s.', hat: '#e8c33a', weapon: 'pala' },
-  superviviente: { n: 'Superviviente', d: '130 de vida, menos hambre y sed, resiste el veneno.', dmg: 1, spd: 1, hp: 130, need: 0.7, yield: 0, skill: 'Segundo aliento', sd: 'Recupera 40 de vida y cura estados.', hat: '#c4473a', weapon: 'lanza' },
+  cazador: { felt: '#4a3020', n: 'Cazador', d: '+30 % de daño. Las presas sueltan más monedas. Mejor puntería con armas de fuego.', dmg: 1.3, spd: 1, hp: 100, need: 1, yield: 0, skill: 'Golpe certero', sd: 'El siguiente golpe hace triple daño.', hat: '#6b4a2b', weapon: 'arco' },
+  explorador: { felt: '#8a6a44', n: 'Explorador', d: '+20 % de velocidad y gasta menos energía al esquivar. Recarga más rápido.', dmg: 1, spd: 1.2, hp: 100, need: 1, yield: 0, skill: 'Esprint', sd: 'Corre muy rápido durante 4 s.', hat: '#c9a46a', weapon: 'hacha' },
+  ingeniero: { felt: '#3a3530', n: 'Ingeniero', d: 'Recoge +1 de cada recurso. Fabricar cuesta menos (también balas y dinamita).', dmg: 1, spd: 1, hp: 100, need: 1, yield: 1, skill: 'Doble cosecha', sd: 'Recoge el doble durante 12 s.', hat: '#e8c33a', weapon: 'pala' },
+  superviviente: { felt: '#6a2a22', n: 'Superviviente', d: '130 de vida, menos hambre y sed, resiste el veneno. Aguanta mejor el retroceso.', dmg: 1, spd: 1, hp: 130, need: 0.7, yield: 0, skill: 'Segundo aliento', sd: 'Recupera 40 de vida y cura estados.', hat: '#c4473a', weapon: 'lanza' },
 };
 export const SKINS = ['#f3d5b5', '#e2b28b', '#c68a5e', '#9b6541', '#6c4529', '#4a2e1c'];
 export const OUTFITS = ['#b5523b', '#3f6e8c', '#5d7d3a', '#8a5aa8', '#d29a2e', '#41474d'];
@@ -22,7 +22,13 @@ export const WEAPONS = {
   lanza: { n: 'Lanza', dmg: 13, reach: 2.9, cd: 0.55, color: '#a07a48' },
   machete: { n: 'Machete de obsidiana', dmg: 19, reach: 2.2, cd: 0.42, color: '#2a2233', bleed: true },
   arco: { n: 'Arco', dmg: 15, reach: 30, cd: 0.6, color: '#8a5a2b', ranged: true },
+  // armas de fuego: cap = balas en el tambor, reload = segundos de recarga, ammo = munición que usan
+  revolver: { n: 'Revólver', dmg: 20, reach: 28, cd: 0.32, ranged: true, gun: true, cap: 6, reload: 1.7, ammo: 'balas', spread: 0.05, noise: 24 },
+  escopeta: { n: 'Escopeta', dmg: 9, reach: 11, cd: 0.7, ranged: true, gun: true, cap: 2, reload: 1.9, ammo: 'cartuchos', spread: 0.22, pellets: 6, noise: 30, twoHand: true },
+  rifle: { n: 'Rifle', dmg: 46, reach: 48, cd: 1.0, ranged: true, gun: true, cap: 4, reload: 2.3, ammo: 'balas', spread: 0.01, noise: 34, twoHand: true },
+  dinamita: { n: 'Dinamita', dmg: 65, reach: 14, cd: 0.9, ranged: true, throw: true, ammo: 'dinamita', noise: 40 },
 };
+export const GUNS = ['revolver', 'escopeta', 'rifle'];
 
 export const RES = {
   madera: 'Madera', piedra: 'Piedra', liana: 'Liana', fibra: 'Fibra', hierba: 'Hierba medicinal',
@@ -31,6 +37,7 @@ export const RES = {
   botella: 'Botella vacía', botellaAgua: 'Botella de agua', botellaVeneno: 'Botella de veneno',
   flechasFuego: 'Flechas de fuego', flechasVeneno: 'Flechas envenenadas',
   vendaMomia: 'Venda de la Momia', pielYeti: 'Piel de Yeti', escama: 'Escama del Monstruo', ala: 'Ala de Murciélago',
+  balas: 'Balas', cartuchos: 'Cartuchos', polvora: 'Pólvora', azufre: 'Azufre', dinamita: 'Dinamita',
 };
 export const TROPHIES = ['colmillo', 'vendaMomia', 'pielYeti', 'escama', 'ala'];
 
@@ -54,6 +61,10 @@ export const RECIPES = [
   { id: 'turbante', n: 'Turbante', d: 'Desierto: te protege del calor del día.', cost: { fibra: 4, piel: 1 }, item: 'turbante' },
   { id: 'abrigo', n: 'Abrigo de pieles', d: 'Montañas: te protege del frío.', cost: { piel: 4, fibra: 2 }, item: 'abrigo', need: 'mesa' },
   { id: 'flotador', n: 'Flotador', d: 'Lagos: nadas sin gastar energía en aguas profundas.', cost: { madera: 3, liana: 3, piel: 1 }, item: 'flotador' },
+  { id: 'polvora', n: 'Pólvora ×3', d: 'Azufre y carbón de la hoguera. Sirve para balas, cartuchos y dinamita.', cost: { azufre: 1, madera: 2 }, give: { polvora: 3 }, need: 'hoguera' },
+  { id: 'balas', n: 'Balas ×6', d: 'Para el revólver y el rifle.', cost: { polvora: 2, piedra: 1 }, give: { balas: 6 }, need: 'mesa' },
+  { id: 'cartuchos', n: 'Cartuchos ×4', d: 'Para la escopeta.', cost: { polvora: 2, fibra: 1 }, give: { cartuchos: 4 }, need: 'mesa' },
+  { id: 'dinamita', n: 'Dinamita ×2', d: 'Se lanza y explota: daña en área y rompe rocas. ¡No te quedes cerca!', cost: { polvora: 3, fibra: 1, liana: 1 }, give: { dinamita: 2 }, need: 'mesa' },
   { id: 'antorcha', n: 'Antorcha', d: 'Ilumina a tu alrededor (imprescindible en las Cuevas) y aleja a las fieras que acechan.', cost: { madera: 1, fibra: 2 }, item: 'antorcha' },
 ];
 
@@ -84,6 +95,8 @@ export const CREATURES = {
   rana: { n: 'Rana venenosa', hp: 20, dmg: 6, spd: 4.6, beh: 'aggr', aggroR: 12, r: 0.45, drops: { carne: 1 }, coin: [1, 3], windup: 0.35, range: 1.6, poison: 7, model: 'frog', color: '#3fbf5a', spots: '#1a2a8a', h: 0.6 },
   caiman: { n: 'Caimán', hp: 100, dmg: 17, spd: 4.0, beh: 'terr', r: 0.8, drops: { carne: 3, piel: 2 }, coin: [5, 7], windup: 0.5, range: 2.4, bleed: true, model: 'quad', look: { base: '#4a5a30', belly: '#9aa070', sc: 1.3, low: true, long: true, snout: true }, h: 0.8, water: true },
   // Cuevas
+  // Forajidos del Cañón Rojo: mantienen la distancia, apuntan (línea roja) y disparan. Rodar esquiva la bala.
+  forajido: { n: 'Forajido', hp: 48, dmg: 11, spd: 4.4, beh: 'gunman', aggroR: 22, r: 0.5, drops: { balas: 3, polvora: 1 }, coin: [3, 5], windup: 0.8, range: 14, model: 'human', h: 1.8 },
   murcielago: { n: 'Murciélago', hp: 14, dmg: 5, spd: 6.0, beh: 'aggr', aggroR: 16, r: 0.4, drops: {}, coin: [1, 2], windup: 0.3, range: 1.6, model: 'bat', color: '#3a2a3a', fly: 1.8, h: 0.6 },
   arana: { n: 'Araña de cueva', hp: 34, dmg: 9, spd: 5.0, beh: 'stalker', ambush: true, stealth: true, r: 0.55, drops: { carne: 1 }, coin: [2, 4], windup: 0.45, range: 1.8, poison: 9, model: 'bug', look: { color: '#2a2230', legs: 8, sc: 1.0 }, h: 0.8 },
   escarabajo: { n: 'Escarabajo de cristal', hp: 140, dmg: 15, spd: 3.4, beh: 'terr', r: 0.9, drops: { piedra: 3, obsidiana: 1 }, coin: [6, 9], windup: 0.55, range: 2.3, model: 'bug', look: { color: '#3a6a9a', legs: 6, sc: 1.5, shell: '#7ad0ff' }, h: 1.2 },
@@ -112,15 +125,18 @@ export const SHOP = [
   { id: 'arco', n: 'Arco', d: 'Arma a distancia.', price: 20, weapon: 'arco' },
   { id: 'cantimplora', n: 'Cantimplora', d: 'Lleva agua contigo.', price: 6, item: 'cantimplora' },
   { id: 'botella', n: 'Botella vacía', d: 'Para agua o veneno.', price: 3, give: { botella: 1 } },
+  { id: 'balas', n: 'Balas ×6', d: 'Para el revólver y el rifle.', price: 7, give: { balas: 6 } },
+  { id: 'azufre', n: 'Azufre ×2', d: 'Para fabricar pólvora en la hoguera.', price: 5, give: { azufre: 2 } },
 ];
-export const SELL = [['madera', 4, 1], ['piedra', 4, 1], ['fibra', 4, 1], ['fruta', 3, 1], ['carne', 1, 1], ['piel', 1, 3], ['obsidiana', 1, 3], ['vendaMomia', 1, 25], ['pielYeti', 1, 25], ['escama', 1, 25], ['ala', 1, 25]];
+export const SELL = [['madera', 4, 1], ['piedra', 4, 1], ['fibra', 4, 1], ['fruta', 3, 1], ['carne', 1, 1], ['piel', 1, 3], ['obsidiana', 1, 3], ['azufre', 2, 2], ['vendaMomia', 1, 25], ['pielYeti', 1, 25], ['escama', 1, 25], ['ala', 1, 25]];
 
 export const OBJECTIVES = [
   { t: 'Recoge madera y piedra', ok: g => g.stats.gathered >= 6 },
   { t: 'Fabrica un hacha (Mochila › Fabricar)', ok: g => g.P.tools.hacha },
   { t: 'Monta una hoguera para tu campamento', ok: g => !!g.camp },
   { t: 'Visita la estación de la Jungla', ok: g => g.stats.visited },
-  { t: 'Fabrica o compra un arma', ok: g => g.P.weapons.length > 1 },
+  { t: 'Fabrica o compra un arma', ok: g => g.P.weapons.length > 2 },
+  { t: 'Habla con el sheriff (tablón de SE BUSCA)', ok: g => g.lore && g.lore.sheriff },
   { t: 'Derrota al Gorila gigante en las ruinas', ok: g => g.defeated },
   { t: 'Tiende la vía al Desierto (Mercado › Vías)', ok: g => g.rails && g.rails.jungla },
 ];

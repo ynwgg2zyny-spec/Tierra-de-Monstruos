@@ -58,7 +58,7 @@ function startNew() {
   G.biome = 'jungla';
   ensureWorld(seed);
   G.P = newPlayer(G.look, { x: STATION_POS.x + 2, z: STATION_POS.z + 6 });
-  Object.assign(G, { camp: null, camps: {}, bosses: {}, rails: {}, time: 0.3, day: 1, weather: { rain: 0, target: 0, t: 120 }, defeated: false, stats: { gathered: 0, visited: false, kills: 0 }, camMode: 'third' });
+  Object.assign(G, { camp: null, camps: {}, bosses: {}, rails: {}, time: 0.3, day: 1, weather: { rain: 0, target: 0, t: 120 }, defeated: false, stats: { gathered: 0, visited: false, kills: 0 }, lore: { tele: [], notes: {}, bounty: {}, sheriff: false, talk: 0 }, camMode: 'third' });
   begin();
   toast(BIOMES.jungla.welcome, '', 6);
   setTimeout(() => toast('Mantén Acción junto a árboles y rocas para recoger recursos.', '', 6), 4000);
@@ -68,7 +68,7 @@ function startContinue(travelled = false) {
   const s = loadSave(); if (!s) return startNew();
   G.biome = s.biome;
   if (!ensureWorld(s.seed)) return;
-  Object.assign(G, { P: s.P, camps: s.camps || {}, bosses: s.bosses || {}, rails: s.rails || {}, time: s.time, day: s.day, weather: s.weather, stats: s.stats, camMode: s.camMode || 'third' });
+  Object.assign(G, { P: s.P, camps: s.camps || {}, bosses: s.bosses || {}, rails: s.rails || {}, time: s.time, day: s.day, weather: s.weather, stats: s.stats, lore: Object.assign({ tele: [], notes: {}, bounty: {}, sheriff: false, talk: 0 }, s.lore || {}), camMode: s.camMode || 'third' });
   G.camp = G.camps[G.biome] || null; G.defeated = !!G.bosses[G.biome];
   begin();
   if (travelled) { toast(`Llegas en tren a ${biome().art}.`, 'good', 4); setTimeout(() => toast(biome().welcome, '', 7), 2500); }
@@ -131,8 +131,15 @@ function drawPreview() {
   }
   // torso en V
   poly(L.outfit, [[-36, 68], [36, 68], [24, 116], [-24, 116]]);
-  poly('#2a2a30', [[-10, 68], [10, 68], [0, 84]]);
-  rect(acc, 0, 110, 52, 9); poly(acc, [[10, 118], [18, 118], [16, 140], [9, 138]]);
+  // chaleco abierto con botones
+  poly('#5a3a26', [[-36, 68], [-8, 68], [-6, 112], [-24, 116]]); poly('#5a3a26', [[36, 68], [8, 68], [6, 112], [24, 116]]);
+  g.fillStyle = '#d9b44a'; for (const y of [84, 96, 106]) { g.fillRect(-11, y, 3, 3); g.fillRect(8, y, 3, 3); }
+  // pañuelo al cuello (color de la clase)
+  poly(acc, [[-14, 64], [14, 64], [0, 84]]);
+  // cinturón canana con balas y funda con el revólver
+  rect('#4a3020', 0, 110, 54, 9); g.fillStyle = '#d9a441'; for (let i = -3; i <= 3; i++) g.fillRect(i * 6 - 1.5, 112, 3, 5);
+  rect('#d9b44a', 0, 111, 8, 7);
+  poly('#4a3020', [[-30, 116], [-20, 116], [-21, 140], [-29, 140]]); poly('#6a4524', [[-29, 108], [-21, 108], [-20, 118], [-30, 118]]);
   // cuello y cabeza
   rect(L.skin, 0, 56, 14, 14);
   poly(L.skin, [[-24, 18], [24, 18], [24, 42], [12, 58], [-12, 58], [-24, 42]]);
@@ -143,8 +150,12 @@ function drawPreview() {
   g.beginPath(); g.moveTo(-17, 28); g.lineTo(-4, 31); g.moveTo(17, 28); g.lineTo(4, 31); g.moveTo(-5, 50); g.lineTo(6, 49); g.stroke();
   g.strokeStyle = '#a24a3c'; g.lineWidth = 2; g.beginPath(); g.moveTo(-20, 40); g.lineTo(-12, 47); g.moveTo(-20, 47); g.lineTo(-13, 40); g.stroke();
   g.strokeStyle = '#15100c'; g.lineWidth = 3;
-  // pelo corto
-  poly('#1a1512', [[-24, 30], [-30, 18], [-25, 10], [-30, 3], [-22, 0], [-21, -8], [-10, -4], [-4, -13], [6, -6], [15, -11], [17, -1], [30, 4], [26, 10], [30, 18], [25, 30], [22, 18], [-6, 18], [-8, 28], [-14, 18], [-22, 18]]);
+  // pelo por los lados y sombrero vaquero (color de la clase)
+  poly('#1a1512', [[-24, 34], [-29, 22], [-26, 14], [-20, 16], [-20, 26]]); poly('#1a1512', [[24, 34], [29, 22], [26, 14], [20, 16], [20, 26]]);
+  const felt = CLASSES[L.cls].felt || '#5a3a22';
+  poly(felt, [[-50, 10], [-36, 16], [36, 16], [50, 10], [44, 20], [-44, 20]]);
+  poly(felt, [[-22, 14], [-20, -12], [-8, -16], [0, -10], [8, -16], [20, -12], [22, 14]]);
+  rect(acc, 0, 6, 44, 7);
   g.restore();
 }
 function initMenu() {

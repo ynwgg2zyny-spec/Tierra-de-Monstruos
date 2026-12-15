@@ -86,6 +86,11 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass);outline-
 #toasts{position:fixed;left:50%;transform:translateX(-50%);top:calc(var(--st) + 130px);width:min(80vw,420px);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:5}
 .toast{background:rgba(16,21,26,.92);border:1px solid var(--line);border-left:3px solid var(--brass);border-radius:8px;padding:7px 11px;font-size:13.5px;line-height:1.3;animation:tin .25s ease-out}
 .toast.bad{border-left-color:var(--rust)} .toast.good{border-left-color:var(--moss)}
+.toast.tele{background:#efe2bf;color:#3a2410;border-color:#b89a5e;border-left-color:#7a4a24;font-family:'Courier New',monospace;font-size:12.5px;letter-spacing:.02em}
+.d.tele{font-family:'Courier New',monospace;letter-spacing:.02em}
+.note.letter{background:#efe2bf;color:#3a2410;padding:12px 14px;border-radius:6px;font-family:Georgia,serif;font-style:italic;line-height:1.5}
+.m-sub.intro{font-family:Georgia,serif;font-style:italic}
+#btnAmmo small{font-size:10px;opacity:.8}
 @keyframes tin{from{opacity:0;transform:translateY(-6px)}}
 body.lowhp #game{animation:pulse 1s infinite}
 @keyframes pulse{50%{filter:saturate(.5) brightness(.85) sepia(.3) hue-rotate(-20deg)}}

@@ -6,7 +6,8 @@ import { craft, buildStruct, costOf, hasAll, needOk, owned, nearCamp, moveCampHe
 import { BIOMES, BIOME_ORDER, BOSSES, COINS, biome, reachable, nextBiome, RAIL_COST, RAIL_PRICE, EXCHANGE, coinName } from './biomes.js';
 import { TROPHIES } from './data.js';
 import { useItem, drinkCanteen, drinkBottle, tempLabel, FOOD } from './survival.js';
-import { minimapCanvas } from './world.js';
+import { minimapCanvas, refreshBoard } from './world.js';
+import { WANTED, TELEGRAMS, NOTES, BARNEY_HI, BARNEY_LORE, SHERIFF, ROSA } from './lore.js';
 import { getTigerHomes } from './creatures.js';
 import { save } from './save.js';
 import { resetInput } from './input.js';
@@ -37,7 +38,8 @@ export function initUI(opts) {
     if (a === 'cook') cook(v === 'all');
     if (a === 'sleep') { sleep(); }
     if (a === 'buy') buy(v);
-    if (a === 'rail') buildRail();
+    if (a === 'rail') { buildRail(); if (G.rails[G.biome]) sendTelegram('via'); }
+    if (a === 'bounty') claimBounty();
     if (a === 'exchange') exchange(v);
     if (a === 'travel') { closeSheet(); onTravel(v); return; }
     if (a === 'sell') sell(+v);
@@ -105,7 +107,7 @@ function bag() {
   }
   if (cur === 'equip') {
     h += '<div class="sec">Armas</div>';
-    for (const w of P.weapons) { const W = WEAPONS[w], lv = w === 'punos' ? '' : ` · nv ${weaponLvl(w)}`; h += row(W.n + lv, W.ranged ? `A distancia · daño ${Math.round(weaponDmg(w))}` : `Daño ${Math.round(weaponDmg(w))} · alcance ${W.reach}${W.bleed ? ' · sangrado' : ''}`, P.weapon === w ? '<span class="status" style="--c:#e2a440">Equipada</span>' : `<button class="btn" data-a="equip" data-v="${w}">Equipar</button>`); }
+    for (const w of P.weapons) { const W = WEAPONS[w], lv = w === 'punos' ? '' : ` · nv ${weaponLvl(w)}`; h += row(W.n + lv, W.gun ? `Arma de fuego · daño ${Math.round(weaponDmg(w))}${W.pellets ? ` ×${W.pellets} perdigones` : ''} · ${W.cap} disparos · usa ${RES[W.ammo].toLowerCase()} (${P.inv[W.ammo] || 0})` : W.throw ? `Se lanza y explota · tienes ${P.inv.dinamita}` : W.ranged ? `A distancia · daño ${Math.round(weaponDmg(w))}` : `Daño ${Math.round(weaponDmg(w))} · alcance ${W.reach}${W.bleed ? ' · sangrado' : ''}`, P.weapon === w ? '<span class="status" style="--c:#e2a440">Equipada</span>' : `<button class="btn" data-a="equip" data-v="${w}">Equipar</button>`); }
     if (P.weapons.includes('arco')) {
       h += '<div class="sec">Munición del arco</div>';
       for (const k of AMMO) h += row(`${RES[k]} ×${P.inv[k] || 0}`, { flechas: 'Normales.', flechasFuego: 'Queman y asustan a las fieras.', flechasVeneno: 'Envenenan: daño durante unos segundos.' }[k], P.ammo === k ? '<span class="status" style="--c:#e2a440">En uso</span>' : `<button class="btn" data-a="ammo" data-v="${k}" ${P.inv[k] ? '' : 'disabled'}>Usar</button>`);
@@ -165,15 +167,20 @@ function buy(id) {
   if (it.item && P.items[it.item]) return;
   addMoney(-it.price);
   if (it.give) for (const [k, v] of Object.entries(it.give)) P.inv[k] += v;
-  if (it.weapon) { P.weapons.push(it.weapon); equip(it.weapon); }
+  if (it.weapon) { P.weapons.push(it.weapon); if (WEAPONS[it.weapon].gun) P.mag[it.weapon] = WEAPONS[it.weapon].cap; equip(it.weapon); if (it.weapon === 'escopeta') sendTelegram('escopeta'); }
   if (it.item) P.items[it.item] = true;
   toast(`Has comprado: ${it.n}`, 'good');
 }
 function sell(i) { const [k, n, price] = SELL[i], P = G.P; if ((P.inv[k] || 0) < n) return; P.inv[k] -= n; addMoney(price); }
 function station() {
   const P = G.P, B = biome(), cn = coinLabel(), cc = COINS[B.coin].c;
-  const [cur, tb] = tabs('station', [['buy', 'Comprar'], ['sell', 'Vender'], ['upg', 'Mejorar'], ['cambio', 'Cambio'], ['rail', 'Vías']]);
+  const [cur, tb] = tabs('station', [['talk', 'Charlar'], ['buy', 'Comprar'], ['sell', 'Vender'], ['upg', 'Mejorar'], ['cambio', 'Cambio'], ['rail', 'Vías']]);
   let h = head(`Estación de ${B.art}`, `Tienes <b style="color:${cc}">${money()} de ${cn}</b>`) + '<div class="sh-body">' + tb;
+  if (cur === 'talk') {
+    h += say('Barney Cobre, mercader', BARNEY_HI[G.biome] || BARNEY_HI.jungla);
+    const n = bossesDown(); for (const l of BARNEY_LORE) if (l.need <= n) h += say('Barney', l.t);
+    if (n < 5) h += '<p class="note">Vence a más guardianes y Barney te contará más cosas.</p>';
+  }
   if (cur === 'buy') for (const it of shopList()) {
     const has = (it.weapon && P.weapons.includes(it.weapon)) || (it.item && P.items[it.item]);
     h += row(it.n, it.d, has ? '<span class="status" style="--c:#87ba6b">Tienes</span>' : `<button class="btn" data-a="buy" data-v="${it.id}" ${money() >= it.price ? '' : 'disabled'}>${it.price} ${cn}</button>`);
@@ -220,6 +227,57 @@ function railTab() {
   return h;
 }
 
+/* ---------------- Historia: sheriff, telegramas, notas, Rosa ---------------- */
+const say = (who, t) => `<div class="row"><div><div class="t">${who}</div><div class="d">«${t}»</div></div></div>`;
+export function bossesDown() { return BIOME_ORDER.filter(id => id === G.biome ? G.defeated : G.bosses[id]).length; }
+export function sendTelegram(k) {
+  const L = G.lore; if (!L || L.tele.includes(k) || !TELEGRAMS[k]) return;
+  L.tele.push(k); toast('TELEGRAMA · ' + TELEGRAMS[k], 'tele', 9);
+}
+function bountyState() { const b = G.lore.bounty[G.biome]; return b || (G.defeated ? 'ready' : ''); }
+function claimBounty() {
+  if (bountyState() !== 'ready') return;
+  const W = WANTED[G.biome]; G.lore.bounty[G.biome] = 'paid'; addMoney(W.reward);
+  toast(`El sheriff te paga la recompensa: +${W.reward} de ${coinLabel()}.`, 'good', 5); refreshBoard();
+}
+export function openSheriff() { G.lore.sheriff = true; refreshBoard(); openSheet(sheriffSheet); }
+function sheriffSheet() {
+  const [cur, tb] = tabs('sheriff', [['wanted', 'Se busca'], ['tele', 'Telegramas'], ['notes', 'Notas']]), W = WANTED[G.biome];
+  let h = head(`Sheriff de ${biome().art}`, 'Oficina del sheriff y telégrafo de la Compañía') + '<div class="sh-body">' + tb;
+  if (cur === 'wanted') {
+    h += say('Sheriff', SHERIFF[G.biome]);
+    const st = bountyState();
+    h += '<div class="sec">Carteles</div>';
+    h += row(`SE BUSCA: ${W.alias}`, `${W.d}<br>Recompensa: <b>${W.reward} de ${coinLabel()}</b>`,
+      st === 'paid' ? '<span class="status" style="--c:#87ba6b">Cobrada</span>' : st === 'ready' ? '<button class="btn solid" data-a="bounty">Cobrar</button>' : '<span class="status" style="--c:#c0392b">Suelto</span>');
+    h += row('SE BUSCA: "La Viuda" Rosa Calavera', 'Jefa de los Forajidos del Cañón Rojo. Vuela los trenes de la Compañía. Recompensa: 500 (pagada por Hierro y Vapor).', '<span class="status" style="--c:#c0392b">Suelta</span>');
+    h += '<p class="note">Los forajidos llevan pañuelo rojo en la cara. Cuando apuntan verás una línea roja en el suelo: ¡rueda para esquivar la bala!</p>';
+  }
+  if (cur === 'tele') {
+    if (!G.lore.tele.length) h += '<p class="note">No has recibido telegramas.</p>';
+    for (const k of [...G.lore.tele].reverse()) h += `<div class="row"><div><div class="t">Compañía Hierro y Vapor</div><div class="d tele">${TELEGRAMS[k]}</div></div></div>`;
+  }
+  if (cur === 'notes') {
+    const read = BIOME_ORDER.filter(id => G.lore.notes[id]);
+    if (!read.length) h += '<p class="note">Aún no has encontrado notas. Busca un poste con un papel cerca de las ruinas de cada guardián.</p>';
+    for (const id of read) h += row(NOTES[id].t, NOTES[id].d, '');
+  }
+  return h + '</div>';
+}
+export function openNote() {
+  const first = !G.lore.notes[G.biome]; G.lore.notes[G.biome] = true;
+  if (first) toast('Nota guardada (Sheriff › Notas).', 'good');
+  openSheet(() => { const N = NOTES[G.biome]; return head(N.t, 'Clavada en un poste junto a las ruinas') + `<div class="sh-body"><p class="note letter">${N.d}</p></div>`; });
+}
+export function openRosa() {
+  openSheet(() => {
+    let h = head('"La Viuda" Rosa Calavera', 'Jefa de los Forajidos del Cañón Rojo') + '<div class="sh-body">';
+    const n = bossesDown(); for (const l of ROSA) if (l.need <= n) h += say('Rosa', l.t);
+    if (n < 4) h += '<p class="note">Rosa te mira con desconfianza. Quizá te cuente más cuando hayas avanzado por la línea.</p>';
+    return h + '</div>';
+  });
+}
+
 /* Pausa */
 export function openPause() { openSheet(pause); }
 function pause() {
@@ -231,7 +289,8 @@ function pause() {
     <b>Saltar:</b> salta las ondas del Gorila · <b>Atacar en el aire:</b> caes golpeando el suelo alrededor<br>
     <b>Fijar:</b> centra la cámara en un enemigo · <b>Acción:</b> talar, recoger, beber, abrir<br>
     <b>Beber:</b> cantimplora o botellas · <b>Flecha:</b> cambia el tipo de flecha (con el arco)<br>
-    Teclado: WASD, flechas, Espacio (atacar), J (saltar), Mayús (rodar), E, F, Q, R, C, I, G (beber), Z (flecha).</p>
+    <b>Armas de fuego:</b> toca Atacar para disparar; el botón de munición muestra las balas y sirve para recargar. Con lluvia la pólvora mojada puede fallar, y los disparos atraen a las fieras. La dinamita se lanza: ¡aléjate!<br>
+    Teclado: WASD, flechas, Espacio (atacar), J (saltar), Mayús (rodar), E, F, Q, R, C, I, G (beber), Z (flecha / recargar).</p>
     <div class="m-actions" style="margin-top:12px"><button class="big" data-a="resume">Seguir jugando</button><button class="big alt" data-a="quit">Guardar y salir al menú</button></div></div>`;
 }
 
@@ -270,9 +329,9 @@ export function updateHud(dt) {
     $('#btnSkill').style.setProperty('--cd', Math.max(0, R.skillCd / 25));
     $('#btnLock').classList.toggle('on', !!R.lock);
     $('#btnWeapon').textContent = WEAPONS[P.weapon].n.split(' ')[0];
-    const ammoB = $('#btnAmmo'); ammoB.hidden = P.weapon !== 'arco';
-    if (!ammoB.hidden) ammoB.innerHTML = `${{ flechas: 'Flecha', flechasFuego: 'Fuego', flechasVeneno: 'Veneno' }[P.ammo]}<br>${P.inv[P.ammo] || 0}`;
-    ammoB.dataset.k = P.ammo;
+    const ammoB = $('#btnAmmo'), W = WEAPONS[P.weapon]; ammoB.hidden = P.weapon !== 'arco' && !W.gun;
+    if (W.gun) { ammoB.innerHTML = R.reloadT > 0 ? 'Cargando<br>…' : `${P.mag[P.weapon] || 0}/${W.cap}<br><small>+${P.inv[W.ammo] || 0}</small>`; ammoB.dataset.k = 'gun'; ammoB.classList.toggle('dim', !(P.mag[P.weapon] > 0)); }
+    else if (!ammoB.hidden) { ammoB.innerHTML = `${{ flechas: 'Flecha', flechasFuego: 'Fuego', flechasVeneno: 'Veneno' }[P.ammo]}<br>${P.inv[P.ammo] || 0}`; ammoB.dataset.k = P.ammo; ammoB.classList.remove('dim'); }
     const water = (P.items.cantimplora ? P.water : 0) + (P.inv.botellaAgua || 0), drinkB = $('#btnDrink');
     drinkB.hidden = !P.items.cantimplora && !P.inv.botellaAgua && !P.inv.botella;
     drinkB.textContent = `Beber ${water}`; drinkB.classList.toggle('dim', !water);

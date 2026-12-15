@@ -8,7 +8,8 @@ import { heightAt, collide, nearby, destroyObject, isTree, ARENA_POND } from './
 import { hurtPlayer, telegraph, removeTele, shockwave, spawnRock, burst, floatText, dotTick } from './combat.js';
 import { summonMonkeys } from './creatures.js';
 import { addMoney, coinLabel } from './player.js';
-import { toast, bossIntro } from './ui.js';
+import { toast, bossIntro, sendTelegram } from './ui.js';
+import { FINALE } from './lore.js';
 import { save } from './save.js';
 import { angDiff, rnd, lerp } from './noise.js';
 
@@ -30,7 +31,7 @@ class Boss {
   }
   reset() {
     removeTele(this.tele);
-    Object.assign(this, { emerge: 0, x: ARENA_POS.x, z: ARENA_POS.z, yaw: 0, hp: this.maxHp, active: false, phase: 1, state: 'sleep', t: 0, cd: 1.5, summonCd: 6, walk: 0, flashT: 0, jumpY: 0, combo: 0, inv: false, burn: 0, poison: 0, hover: 0 });
+    Object.assign(this, { emerge: 0, x: ARENA_POS.x, z: ARENA_POS.z, yaw: 0, hp: this.maxHp, active: false, phase: 1, state: 'sleep', t: 0, cd: 1.5, summonCd: 6, walk: 0, flashT: 0, jumpY: 0, combo: 0, inv: false, burn: 0, poison: 0, hover: 0, angry: false });
     this.y = heightAt(this.x, this.z);
   }
   setDefeated() {
@@ -42,6 +43,8 @@ class Boss {
   hurt(dmg, from, opts) {
     if (this.inv) { floatText({ x: this.x, y: this.y + 6, z: this.z }, 'Inmune', 'bad'); return; }
     if (this.state === 'stun') dmg *= 1.5;
+    // las balas enfurecen a los guardianes: se vuelven más rápidos
+    if (opts && opts.gun && !this.angry) { this.angry = true; floatText({ x: this.x, y: this.y + 7, z: this.z }, '¡ENFURECIDO!', 'bad'); toast('Las balas no asustan a un guardián… solo lo enfadan. Ahora es más rápido.', 'bad', 5); }
     this.hp -= dmg; this.flashT = 0.15;
     if (this.hp <= 0) return this.die();
     this.checkPhase();
@@ -66,6 +69,8 @@ class Boss {
     toast(`¡Has derrotado a ${this.cfg.n === 'Momia gigante' ? 'la' : 'el'} ${this.cfg.n}! +60 de ${coinLabel()}, ${RES[tr].toLowerCase()}, pieles y carne.`, 'good', 7);
     const nx = nextBiome(G.biome);
     setTimeout(() => toast(nx ? `Ya puedes tender la vía hacia ${BIOMES[nx].art} desde el mercado de la estación (pestaña Vías).` : '¡Has vencido a los cinco guardianes! Eres el rey de la Tierra de Monstruos.', 'good', 7), 2500);
+    G.lore.bounty[G.biome] = 'ready'; sendTelegram(G.biome);
+    if (G.biome === 'cuevas') setTimeout(() => toast(FINALE, 'good', 14), 5500);
     this.deathT = 1.2; save();
   }
   go(state, t) { this.state = state; this.t = t; }
@@ -95,7 +100,7 @@ class Boss {
     this.t -= dt; this.flashT -= dt; this.cd -= dt; this.summonCd -= dt;
     const dot = dotTick(this, dt) * (this.inv ? 0 : 1); // fuego y veneno (menos efecto en el jefe)
     if (dot) { this.hp -= dot * 0.7; if (this.hp <= 0) return this.die(); this.checkPhase(); }
-    const fury = this.phase === 3 ? 1.35 : 1, spd = cfg.spd * fury, reach = cfg.reach || 4.6;
+    const fury = (this.phase === 3 ? 1.35 : 1) * (this.angry ? 1.15 : 1), spd = cfg.spd * fury, reach = cfg.reach || 4.6;
     let move = 0;
     switch (this.state) {
       case 'roar':

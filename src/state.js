@@ -20,6 +20,8 @@ export const G = {
   camMode: 'third',
   look: { name: 'Pedro', cls: 'cazador', skin: '#e2b28b', outfit: '#b5523b' },
   stats: { gathered: 0, visited: false, kills: 0 },
+  // historia: telegramas recibidos, notas leídas, recompensas (bounty[biome] = 'ready' | 'paid'), charla con Barney
+  lore: { tele: [], notes: {}, bounty: {}, sheriff: false, talk: 0 },
   shake: 0,
   hitstop: 0,
 };

@@ -8,7 +8,7 @@ export function save() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       v: 1, seed: G.seed, P: G.P, biome: G.biome, camps: G.camps, bosses: G.bosses, rails: G.rails,
-      time: G.time, day: G.day, weather: G.weather, stats: G.stats, camMode: G.camMode, look: G.look,
+      time: G.time, day: G.day, weather: G.weather, stats: G.stats, lore: G.lore, camMode: G.camMode, look: G.look,
     }));
   } catch (e) { /* almacenamiento no disponible */ }
 }

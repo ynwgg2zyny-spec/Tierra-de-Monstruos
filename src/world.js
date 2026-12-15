@@ -6,6 +6,7 @@ import { WORLD, STATION_POS, ARENA_POS } from './data.js';
 import { BIOMES, BIOME_ORDER, COINS } from './biomes.js';
 import { G } from './state.js';
 import { mat, buildHumanoid, animHumanoid } from './models.js';
+import { WANTED } from './lore.js';
 import { toonMat, addOutline, instancedOutline, OUTLINE } from './toon.js';
 
 const STEP = 2, N = WORLD.SIZE / STEP; // 130 celdas
@@ -14,7 +15,8 @@ export const ARENA_POND = 7.5; // radio del estanque del Monstruo del Lago
 export const objects = [];
 const grid = new Map(), CELL = 8;
 const kinds = {};
-export let minimapCanvas = null, merchant = null;
+export let minimapCanvas = null, merchant = null, sheriff = null, rosa = null, notePos = null;
+let boardTex = null, boardCanvas = null;
 
 export const riverX = z => 14 * Math.sin(z * 0.019 + seed % 7) + 7 * Math.sin(z * 0.051 + 1.3);
 const ZONES = [
@@ -337,9 +339,102 @@ function buildStation(scene) {
   if ((G.rails && G.rails[G.biome]) || (prev && G.rails && G.rails[prev])) buildTrain(g, -9, -4.5);
   addOutline(g, OUTLINE.fine); scene.add(g);
   solid(x + 2, z + 1.6, 1.2); solid(x + 0.5, z + 1.6, 1.2); solid(x + 3.5, z + 1.6, 1.2);
-  merchant = buildHumanoid({ skin: '#c68a5e', outfit: '#3f8a5a', hat: '#e2a440', hair: '#5a5550', headwear: 'hat' });
+  // tablón de SE BUSCA y cartel de la Compañía
+  boardCanvas = document.createElement('canvas'); boardCanvas.width = 512; boardCanvas.height = 320;
+  boardTex = new THREE.CanvasTexture(boardCanvas); boardTex.colorSpace = THREE.SRGBColorSpace; refreshBoard();
+  const bg = new THREE.Group(); bg.position.set(x - 5.2, y + 0.5, z + 2.75); g.add(bg);
+  for (const px of [-1.25, 1.25]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.8, 0.16), dark); p.position.set(px, 1.4, 0); p.castShadow = true; bg.add(p); }
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.65, 0.08), [wood, wood, wood, wood, new THREE.MeshBasicMaterial({ map: boardTex }), wood]);
+  panel.position.set(0, 1.85, 0.02); bg.add(panel); bg.position.sub(g.position);
+  const nameC = document.createElement('canvas'); nameC.width = 512; nameC.height = 96;
+  const nc = nameC.getContext('2d'); nc.fillStyle = '#4a2e18'; nc.fillRect(0, 0, 512, 96); nc.strokeStyle = '#d9a441'; nc.lineWidth = 6; nc.strokeRect(6, 6, 500, 84);
+  nc.fillStyle = '#f2dfb0'; nc.font = 'bold 44px Georgia, serif'; nc.textAlign = 'center'; nc.textBaseline = 'middle'; nc.fillText('HIERRO Y VAPOR', 256, 50);
+  const nTex = new THREE.CanvasTexture(nameC); nTex.colorSpace = THREE.SRGBColorSpace;
+  add(new THREE.BoxGeometry(4.2, 0.8, 0.12), [dark, dark, dark, dark, new THREE.MeshBasicMaterial({ map: nTex }), dark], 2.6, 4.1, 2.75);
+  solid(x - 5.2, z + 2.75, 0.6);
+  // Barnabás "Barney" Cobre: bombín, bigote y chaleco de mercader
+  merchant = buildHumanoid({ skin: '#c68a5e', outfit: '#d8cfb8', hat: '#8a2a2a', hair: '#8a8580', headwear: 'bowler', felt: '#3a2a1e', vest: '#3f6a4a', mustache: true });
   merchant.group.position.set(x + 2, y + 0.5, z + 0.6);
   scene.add(merchant.group);
+  // el sheriff, junto al tablón
+  sheriff = buildHumanoid({ skin: '#b98060', outfit: '#c9b48a', hat: '#2a2420', hair: '#3a2a1e', headwear: 'cowboy', felt: '#2e2620', vest: '#2f2a26', mustache: true, badge: true, holster: true });
+  sheriff.group.position.set(x - 3.4, y + 0.5, z + 1.9);
+  scene.add(sheriff.group); solid(x - 3.4, z + 1.9, 0.4);
+}
+// Carteles de SE BUSCA (se redibujan cuando cae un guardián)
+export function refreshBoard() {
+  if (!boardCanvas) return;
+  const c = boardCanvas.getContext('2d'), W = WANTED[B.terrain] || WANTED.jungla, paid = G.bosses && G.bosses[G.biome] || G.defeated;
+  c.fillStyle = '#6a4424'; c.fillRect(0, 0, 512, 320);
+  const poster = (px, rot, title, alias, reward, stamp, draw) => {
+    c.save(); c.translate(px + 115, 160); c.rotate(rot);
+    c.fillStyle = '#e8d6a8'; c.fillRect(-105, -145, 210, 290); c.strokeStyle = '#8a6a3a'; c.lineWidth = 3; c.strokeRect(-98, -138, 196, 276);
+    c.fillStyle = '#3a2410'; c.textAlign = 'center'; c.font = 'bold 38px Georgia, serif'; c.fillText(title, 0, -100);
+    c.fillStyle = '#c9b48a'; c.fillRect(-70, -80, 140, 105); draw(c);
+    c.fillStyle = '#3a2410'; c.font = 'italic bold 19px Georgia, serif'; c.fillText(alias, 0, 52);
+    c.font = 'bold 22px Georgia, serif'; c.fillText(reward, 0, 92);
+    c.font = '13px Georgia, serif'; c.fillText('Sheriff de la estación', 0, 122);
+    if (stamp) { c.rotate(-0.35); c.strokeStyle = c.fillStyle = '#b02020'; c.lineWidth = 5; c.strokeRect(-92, -26, 184, 50); c.font = 'bold 30px Georgia, serif'; c.fillText(stamp, 0, 10); }
+    c.restore();
+  };
+  // silueta del guardián (bulto con ojos) y de la Viuda (sombrero)
+  poster(20, -0.04, 'SE BUSCA', W.alias, `${W.reward} monedas`, paid ? 'CAPTURADO' : '', c => {
+    c.fillStyle = '#4a3020'; c.beginPath(); c.ellipse(0, -10, 48, 42, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#e04030'; c.fillRect(-20, -22, 10, 8); c.fillRect(10, -22, 10, 8);
+  });
+  poster(262, 0.05, 'SE BUSCA', '"La Viuda" Rosa Calavera', '500 monedas', '', c => {
+    c.fillStyle = '#2a1a10'; c.beginPath(); c.arc(0, -10, 24, 0, Math.PI * 2); c.fill();
+    c.fillRect(-55, -38, 110, 8); c.fillRect(-26, -66, 52, 30);
+    c.fillStyle = '#b02020'; c.fillRect(-24, -6, 48, 14);
+  });
+  boardTex.needsUpdate = true;
+}
+// Escondite de los Forajidos del Cañón Rojo (solo en el Desierto): tienda, hoguera apagada, cajas y Rosa
+function buildHideout(scene) {
+  rosa = null;
+  if (B.terrain !== 'desierto') return;
+  const hx = STATION_POS.x + 34, hz = STATION_POS.z - 44, y = heightAt(hx, hz);
+  const g = new THREE.Group(); g.position.set(hx, y, hz);
+  const canvas = mat('#c9a77a'), red = mat('#8a2a24'), wood = mat('#6a4424');
+  const tent = new THREE.Mesh(new THREE.ConeGeometry(2.6, 3, 4), canvas); tent.position.set(-2.5, 1.5, -2); tent.rotation.y = Math.PI / 4; tent.castShadow = true; g.add(tent);
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.04), red); flag.position.set(-2.1, 3.3, -2); g.add(flag);
+  for (const [cx, cz] of [[2, -1.5], [2.7, -0.6], [2.3, -1.2]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), wood); b.position.set(cx, 0.4 + (cx > 2.5 ? 0 : 0), cz); b.rotation.y = cx; b.castShadow = true; g.add(b); }
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.25, 0), mat('#7a6a5a')); st.position.set(Math.cos(a) * 0.7, 0.15, 1.5 + Math.sin(a) * 0.7); g.add(st); }
+  addOutline(g, OUTLINE.fine); scene.add(g);
+  solid(hx - 2.5, hz - 2, 2.2); solid(hx + 2.3, hz - 1.1, 1);
+  rosa = buildHumanoid({ skin: '#d9a07a', outfit: '#7a2030', hat: '#b02020', hair: '#1a1210', headwear: 'cowboy', felt: '#1e1816', vest: '#2a2220', bandana: 'neck', holster: true, longHair: true });
+  rosa.group.position.set(hx, y, hz + 0.5); scene.add(rosa.group);
+}
+// Nota del guardavías junto a las ruinas del guardián (un poste con un papel)
+function buildNote(scene) {
+  const nx = ARENA_POS.x - 25, nz = ARENA_POS.z + 15, y = heightAt(nx, nz);
+  notePos = { x: nx, z: nz };
+  const g = new THREE.Group(); g.position.set(nx, y, nz);
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.5, 0.18), mat('#6a4424')); post.position.y = 0.75; post.castShadow = true; g.add(post);
+  const paper = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.03), mat('#f2e6c4', { emissive: 0x806a30, emissiveIntensity: 0.35 })); paper.position.set(0, 1.2, 0.11); g.add(paper);
+  addOutline(g, OUTLINE.fine); scene.add(g); solid(nx, nz, 0.3);
+}
+// Los personajes miran al jugador cuando se acerca
+function npcIdle(n, dt) {
+  if (!n) return;
+  const P = G.P, gp = n.group.position;
+  if (P) {
+    const d = Math.hypot(P.x - gp.x, P.z - gp.z);
+    const want = d < 7 ? Math.atan2(P.x - gp.x, P.z - gp.z) : 0;
+    let df = want - n.group.rotation.y; df = Math.atan2(Math.sin(df), Math.cos(df));
+    n.group.rotation.y += df * Math.min(1, dt * 4);
+  }
+  animHumanoid(n, 0, 0, -1, false, 0);
+}
+// Dinamita: rompe rocas, cristales y estalagmitas en el radio; devuelve lo que sueltan
+export function blastObjects(x, z, rad) {
+  const out = [];
+  for (const o of nearby(x, z, rad)) {
+    if (!o.alive || o.kind === 'solid' || Math.hypot(o.x - x, o.z - z) > rad) continue;
+    const k = kinds[o.kind]; if (!k || (k.give !== 'piedra' && k.give !== 'obsidiana')) continue;
+    o.alive = false; o.regrow = 240; setObjVisible(o, false); out.push(k.give);
+  }
+  return out;
 }
 // Locomotora de vapor y un vagón, de caricatura
 function buildTrain(g, px, pz) {
@@ -394,7 +489,7 @@ export function buildWorld(scene, sd, biomeId = 'jungla') {
     // un oasis siempre cerca de la estación
     oases.push({ x: STATION_POS.x + 24, z: STATION_POS.z - 18, r: 6 });
   }
-  buildTerrain(scene); defineKinds(); placeVegetation(scene); buildStation(scene); buildRuins(scene);
+  buildTerrain(scene); defineKinds(); placeVegetation(scene); buildStation(scene); buildRuins(scene); buildHideout(scene); buildNote(scene);
 }
 
 // Recolectar: devuelve {give, n, poison} o null
@@ -411,7 +506,7 @@ export function hitObject(o, tools) {
 }
 export function destroyObject(o, regrow = 200) { if (o.alive && o.kind !== 'solid') { o.alive = false; o.regrow = regrow; setObjVisible(o, false); } }
 export function updateWorld(dt) {
-  if (merchant) animHumanoid(merchant, 0, 0, -1, false, 0);
+  npcIdle(merchant, dt); npcIdle(sheriff, dt); npcIdle(rosa, dt);
   if (waterTex) { const k = performance.now() / 1000; waterTex.offset.set(k * 0.012, Math.sin(k * 0.3) * 0.02); }
   for (const o of objects) {
     if (o.regrow > 0 && (!o.alive || o.empty)) {
