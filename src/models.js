@@ -570,20 +570,21 @@ export function buildBug(o) {
   const head = pivot(body, 0, 0, 0.5 * sc);
   head.add(box(0.4 * sc, 0.24 * sc, 0.3 * sc, base));
   head.add(box(0.06 * sc, 0.06 * sc, 0.02, eye, -0.1 * sc, 0.06 * sc, 0.16 * sc)); head.add(box(0.06 * sc, 0.06 * sc, 0.02, eye, 0.1 * sc, 0.06 * sc, 0.16 * sc));
-  if (o.claws) for (const sd of [-1, 1]) { const c = pivot(head, sd * 0.25 * sc, 0, 0.1 * sc); c.add(box(0.12 * sc, 0.1 * sc, 0.5 * sc, base, 0, 0, 0.25 * sc)); c.add(box(0.2 * sc, 0.14 * sc, 0.25 * sc, dark, sd * 0.04 * sc, 0, 0.55 * sc)); c.rotation.y = sd * 0.35; }
+  const claws = [];
+  if (o.claws) for (const sd of [-1, 1]) { const c = pivot(head, sd * 0.25 * sc, 0, 0.1 * sc); c.add(box(0.12 * sc, 0.1 * sc, 0.5 * sc, base, 0, 0, 0.25 * sc)); c.add(box(0.2 * sc, 0.14 * sc, 0.25 * sc, dark, sd * 0.04 * sc, 0, 0.55 * sc)); c.rotation.y = sd * 0.35; c.userData.sd = sd; claws.push(c); }
   const legs = [], n = (o.legs || 8) / 2;
   for (let i = 0; i < n; i++) for (const sd of [-1, 1]) {
     const p = pivot(body, sd * 0.3 * sc, 0, (0.3 - i * (0.6 / Math.max(1, n - 1))) * sc);
     p.add(box(0.4 * sc, 0.06 * sc, 0.06 * sc, dark, sd * 0.2 * sc, 0.04 * sc, 0)); p.add(box(0.06 * sc, 0.5 * sc, 0.06 * sc, dark, sd * 0.4 * sc, -0.2 * sc, 0));
     p.userData.sd = sd; p.userData.i = i; legs.push(p);
   }
-  const tail = pivot(body, 0, 0.1 * sc, -0.4 * sc);
+  const tail = pivot(body, 0, 0.1 * sc, -0.4 * sc), tailSegs = [];
   if (o.tail) {
-    let t = tail; for (let i = 0; i < 4; i++) { const sg = pivot(t, 0, 0, -0.18 * sc); sg.add(box(0.18 * sc, 0.16 * sc, 0.26 * sc, base, 0, 0.08 * sc, -0.1 * sc)); sg.rotation.x = -0.55; t = sg; }
-    const sting = new THREE.Mesh(new THREE.ConeGeometry(0.08 * sc, 0.3 * sc, 5), dark); sting.position.set(0, 0.2 * sc, -0.2 * sc); sting.rotation.x = -2.2; t.add(sting);
+    let t = tail; for (let i = 0; i < 4; i++) { const sg = pivot(t, 0, 0, -0.18 * sc); sg.add(box(0.18 * sc, 0.16 * sc, 0.26 * sc, base, 0, 0.08 * sc, -0.1 * sc)); sg.rotation.x = 0.6; tailSegs.push(sg); t = sg; }
+    const sting = new THREE.Mesh(new THREE.ConeGeometry(0.08 * sc, 0.3 * sc, 5), dark); sting.position.set(0, 0.06 * sc, -0.3 * sc); sting.rotation.x = -1.0; t.add(sting);
   } else tail.add(box(0.5 * sc, 0.4 * sc, 0.6 * sc, base, 0, 0.05 * sc, -0.25 * sc));
   g.traverse(m => { if (m.isMesh) m.castShadow = true; });
-  return { group: g, body, head, legs, tail, mats, kind: 'bug', outline: addOutline(g, OUTLINE.thick, true) };
+  return { group: g, body, head, legs, tail, claws, tailSegs, mats, kind: 'bug', outline: addOutline(g, OUTLINE.thick, true) };
 }
 
 /* ---------------- Serpiente ---------------- */
@@ -626,45 +627,136 @@ export function buildFrog(color, spots) {
   for (const sd of [-1, 1]) { head.add(box(0.16, 0.16, 0.16, base, sd * 0.18, 0.15, 0)); head.add(box(0.08, 0.08, 0.02, eye, sd * 0.18, 0.17, 0.09)); }
   const leg = (sd, z, back) => { const p = pivot(body, sd * 0.3, -0.12, z); p.add(box(0.16, back ? 0.3 : 0.25, back ? 0.4 : 0.14, base, 0, -0.1, back ? -0.1 : 0)); return p; };
   const legs = [leg(-1, 0.25), leg(1, 0.25), leg(-1, -0.25, true), leg(1, -0.25, true)];
+  // lengua: sale disparada al atacar
+  const tongue = pivot(head, 0, -0.02, 0.08), tg = new THREE.BoxGeometry(0.07, 0.035, 1); tg.translate(0, 0, 0.5);
+  const tm = new THREE.Mesh(tg, mat('#e86a8a')); tm.userData.noOutline = true; tongue.add(tm); tongue.scale.set(1, 1, 0.001); tongue.visible = false;
   g.traverse(m => { if (m.isMesh) m.castShadow = true; });
-  return { group: g, body, head, legs, tail: body, mats, kind: 'frog', outline: addOutline(g, OUTLINE.thick, true) };
+  return { group: g, body, head, legs, tail: body, tongue, mats, kind: 'frog', outline: addOutline(g, OUTLINE.thick, true) };
 }
 
-// Animación genérica para criaturas
+// Animación de criaturas: pesos suaves para pasar de andar a atacar sin saltos,
+// paso distinto según la velocidad (paso/trote/galope), reposo con vida y reacciones a golpes.
+const sat = (x, a = 1) => Math.max(-a, Math.min(a, x));
 export function animCreature(m, a, sp, pose) {
+  const now = performance.now() / 1000, dt = Math.min(0.05, now - (m._last || now)); m._last = now;
+  if (!m._init) {
+    m._init = true; m._seed = Math.random() * 100; m._sp = 0; m._wWind = 0; m._wLeap = 0; m._strike = 0; m._leapT = 0; m._turn = 0; m._yaw = m.group.rotation.y; m._dk = 0; m._pose = null; m._flap = Math.random() * 6;
+    m._y0 = m.body.position.y; m._bx0 = m.body.rotation.x; m._tx0 = m.tail.rotation.x;
+    m._hy0 = m.head.position.y; m._hz0 = m.head.position.z;
+  }
+  const dead = pose === 'dead';
+  if (dead) { pose = null; sp = 0; }
+  m._sp = approach(m._sp, sp, 6, dt);
+  m._wWind = approach(m._wWind, pose === 'wind' ? 1 : 0, pose === 'wind' ? 10 : 7, dt);
+  m._wLeap = approach(m._wLeap, pose === 'leap' ? 1 : 0, pose === 'leap' ? 16 : 6, dt);
+  if (m._pose === 'wind' && pose !== 'wind' && pose !== 'leap' && !dead) m._strike = 1; // suelta el golpe
+  m._leapT = pose === 'leap' ? m._leapT + dt : 0;
+  m._pose = pose; m._strike = Math.max(0, m._strike - dt * 3.2);
+  m._dk = approach(m._dk, dead ? 1 : 0, 7, dt);
+  if (dt > 0) { let dy = m.group.rotation.y - m._yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2; m._yaw = m.group.rotation.y; m._turn = approach(m._turn, sat(dy / dt, 8), 6, dt); }
+  const v = m._sp, idle = 1 - smooth(Math.min(1, v * 2)), w = m._wWind, L = m._wLeap, st = Math.sin(Math.min(1, m._strike) * Math.PI) * (m._strike > 0 ? 1 : 0);
+  const hit = smooth(Math.min(1, Math.max(0, m.hurt || 0) / 0.18)), t = now + m._seed, dk = m._dk;
+  const shake = w * Math.sin(t * 38) * 0.03; // temblor de tensión antes de atacar
+  const lookY = idle * 0.4 * Math.sin(t * 0.37) * Math.max(0, Math.sin(t * 0.15)) + sat(m._turn * 0.12, 0.4);
+  const sniff = idle * 0.3 * Math.max(0, Math.sin(t * 0.21)) ** 3;
+  const breathe = Math.sin(t * 2.4) * 0.015;
+
   if (m.kind === 'bug') {
-    for (const l of m.legs) { const ph = l.userData.i * 1.4 + (l.userData.sd > 0 ? Math.PI : 0); l.rotation.y = Math.sin(a * 1.6 + ph) * 0.45 * sp; l.rotation.z = l.userData.sd * (0.1 + Math.max(0, Math.sin(a * 1.6 + ph)) * 0.25 * sp); }
-    m.body.rotation.x = pose === 'wind' ? -0.25 : pose === 'leap' ? -0.35 : 0;
-    m.tail.rotation.x = pose === 'wind' ? -0.6 : Math.sin(a * 0.5) * 0.1;
+    const f = a * 1.6;
+    for (const l of m.legs) {
+      const { i, sd } = l.userData, ph = i * 1.4 + (sd > 0 ? Math.PI : 0), q = Math.sin(f + ph);
+      const twitch = idle * 0.06 * Math.max(0, Math.sin(t * 1.7 + i * 2.1 + sd)) ** 6;
+      let ry = q * 0.45 * v, rz = sd * (0.1 + Math.max(0, q) * 0.3 * v + twitch);
+      if (i === 0 && !m.claws.length) rz = lerp(rz, sd * 0.9, w) + sd * 0.4 * st; // araña: levanta las patas delanteras
+      rz = lerp(rz, sd * -0.5, dk); ry = lerp(ry, 0, dk); // al morir encoge las patas
+      l.rotation.y = ry; l.rotation.z = rz - shake * sd;
+    }
+    m.body.position.y = m._y0 + Math.abs(Math.sin(f)) * 0.03 * v - 0.08 * w + breathe * 0.5;
+    m.body.rotation.x = m._bx0 - 0.25 * w + 0.3 * st - 0.35 * L - 0.15 * hit;
+    m.body.rotation.z = Math.sin(f * 2) * 0.04 * v + sat(-m._turn * 0.03, 0.15) + 0.12 * hit;
+    m.head.rotation.y = lookY * 0.5; m.head.rotation.x = -0.1 * w + 0.15 * st;
+    for (const c of m.claws) { const sd = c.userData.sd; c.rotation.y = sd * (0.35 + 0.08 * Math.sin(t * 3 + sd) * idle + 0.45 * w - 0.4 * st); c.rotation.x = -0.45 * w + 0.2 * st; }
+    if (m.tailSegs.length) {
+      m.tail.rotation.x = m._tx0 + 0.25 + Math.sin(t * 1.1) * 0.08 - 0.25 * w + 0.7 * st;
+      m.tailSegs.forEach((sg, i) => { sg.rotation.x = 0.6 + 0.12 * w + 0.1 * st; sg.rotation.y = Math.sin(t * 1.3 - i * 0.7) * 0.12 * (1 - w) + shake; });
+    } else m.tail.rotation.x = Math.sin(a * 0.5) * 0.08 * v + breathe * 2;
     return;
   }
   if (m.kind === 'snake') {
-    m.segs.forEach((sg, i) => { sg.rotation.y = Math.sin(a * 1.2 - i * 0.8) * (0.25 + sp * 0.2); });
-    m.head.position.y = pose === 'wind' ? 0.45 : pose === 'leap' ? 0.3 : 0.1; m.head.rotation.x = pose === 'wind' ? -0.4 : 0;
+    const amp = 0.12 + 0.28 * v, ph = a * 1.3 + t * 0.6 * idle;
+    m.segs.forEach((sg, i) => { sg.rotation.y = lerp(Math.sin(ph - i * 0.8) * amp * (i ? 1 : 0.5), 0, Math.max(w * 0.6, dk)); sg.rotation.z = dk * 0.3 * Math.sin(i); });
+    // erguirse como una cobra: la parte delantera se levanta y el resto sigue en el suelo
+    const rear = Math.max(w, L * 0.6), lift = -0.75 * rear + 0.55 * st + 0.04 * Math.sin(t * 1.5) * idle;
+    m.body.rotation.x = lift; m.segs[1].rotation.x = -lift * 0.45; m.segs[2].rotation.x = -lift * 0.55;
+    m.head.position.y = m._hy0; m.head.position.z = m._hz0 + 0.12 * st + 0.08 * L;
+    m.head.rotation.x = -lift * 0.75 + 0.2 * st + 0.25 * dk;
+    m.head.rotation.y = -Math.sin(ph + 0.8) * amp * 0.6 * (1 - rear) + Math.sin(t * 3) * 0.3 * w + lookY * 0.4;
     return;
   }
   if (m.kind === 'bat') {
-    const f = Math.sin(performance.now() / 70) * 0.9;
-    m.legs[0].rotation.z = f; m.legs[1].rotation.z = -f;
-    m.body.rotation.x = pose === 'wind' ? -0.5 : 0.2;
+    m._flap += dt * (13 + 7 * v - 6 * w);
+    const f = Math.sin(m._flap) + 0.3 * Math.sin(m._flap * 2), fold = Math.max(w * 0.8, dk);
+    const wz = lerp(0.15 + 0.75 * f, 1.25, fold), wy = 0.45 * fold;
+    m.legs[0].rotation.set(0, -wy, wz); m.legs[1].rotation.set(0, wy, -wz);
+    m.body.position.y = -0.07 * f * (1 - fold) - 0.3 * dk;
+    m.body.rotation.x = lerp(0.2 + 0.25 * v, -0.5, w) + 0.7 * st + 0.5 * L;
+    m.body.rotation.z = sat(-m._turn * 0.08, 0.5) + 0.3 * hit;
+    m.head.rotation.x = -0.15 * f * (1 - fold); m.head.rotation.y = lookY * 0.5;
     return;
   }
   if (m.kind === 'frog') {
-    const hop = Math.max(0, Math.sin(a * 0.9)) * sp;
-    m.body.position.y = 0.3 + hop * 0.35; m.legs[2].rotation.x = m.legs[3].rotation.x = -hop * 1.2;
-    m.body.rotation.x = pose === 'wind' ? -0.4 : -hop * 0.3;
+    const u = ((a * 0.9 / (Math.PI * 2)) % 1 + 1) % 1, hw = smooth(Math.min(1, v * 1.6));
+    const h = u < 0.5 ? Math.sin(u * Math.PI * 2) : 0, crouch = u > 0.8 ? smooth((u - 0.8) / 0.2) : 0, land = u > 0.5 && u < 0.7 ? Math.sin((u - 0.5) / 0.2 * Math.PI) : 0;
+    const tilt = u < 0.5 ? -0.35 * Math.cos(u * Math.PI * 2) * h : 0;
+    m.body.position.y = m._y0 + (0.36 * h - 0.07 * (crouch + land)) * hw - 0.08 * w + 0.12 * st + breathe * 0.6 * idle;
+    m.body.rotation.x = tilt * hw + 0.12 * crouch * hw - 0.3 * w + 0.35 * st - 0.2 * hit;
+    m.body.rotation.y = lookY * 0.4;
+    m.body.rotation.z = 0.15 * hit + dk * 0.4;
+    const back = (1.0 * h - 0.35 * crouch) * hw - 0.45 * w + 0.6 * st, front = (-0.6 * h + 0.3 * land) * hw + 0.2 * w - 0.4 * st;
+    m.legs[2].rotation.x = m.legs[3].rotation.x = lerp(back, 1.2, dk); m.legs[0].rotation.x = m.legs[1].rotation.x = lerp(front, -1.0, dk);
+    m.head.rotation.x = -0.1 * w + 0.1 * st;
+    const tg = m.tongue, tl = st > 0.02 ? st * 1.7 : 0; tg.visible = tl > 0.02; tg.scale.z = Math.max(0.001, tl);
     return;
   }
   if (m.quad) {
-    const s = Math.sin(a) * 0.7 * sp;
-    m.legs[0].rotation.x = s; m.legs[3].rotation.x = s; m.legs[1].rotation.x = -s; m.legs[2].rotation.x = -s;
-    m.tail.rotation.y = Math.sin(a * 0.5) * 0.4;
-    m.body.rotation.x = pose === 'wind' ? -0.25 : pose === 'leap' ? -0.4 : 0;
-    m.body.position.y = (m.body.userData.y0 ??= m.body.position.y) - (pose === 'wind' ? 0.15 : 0);
-  } else {
-    const s = Math.sin(a) * 0.9 * sp;
-    m.legs[0].rotation.x = s; m.legs[1].rotation.x = -s; m.legs[2].rotation.x = -s; m.legs[3].rotation.x = s;
-    if (pose === 'wind') { m.legs[0].rotation.x = -2.4; m.legs[1].rotation.x = -2.4; }
-    m.tail.rotation.y = Math.sin(a * 0.4) * 0.5;
+    // paso (patas en diagonal) que se convierte en galope (patas delanteras juntas, traseras juntas)
+    const gal = smooth(Math.max(0, Math.min(1, (v - 0.55) / 0.35)));
+    const ph = [lerp(0, 0, gal), lerp(Math.PI, 0.5, gal), lerp(Math.PI, Math.PI, gal), lerp(0, Math.PI + 0.5, gal)];
+    const amp = 0.5 * v + 0.28 * gal;
+    const legX = ph.map(p => Math.sin(a + p) * amp);
+    // agazaparse antes de saltar / estirarse en el salto / zarpazo al soltar el golpe
+    const lt = Math.min(1, m._leapT / 0.45);
+    for (let i = 0; i < 4; i++) {
+      const fr = i < 2;
+      let x = legX[i] + (fr ? -0.45 : 0.5) * w + (fr ? -1.25 : 1.15) * L + (fr ? -0.25 : 0.3) * hit * 0.3;
+      if (i === 0) x += -1.3 * st; // la pata delantera da el zarpazo
+      x = lerp(x, fr ? -0.5 : 0.5, dk);
+      m.legs[i].rotation.x = x; m.legs[i].rotation.z = (i % 2 ? 1 : -1) * (0.06 * w + 0.15 * dk);
+    }
+    m.body.position.y = m._y0 + (0.035 * Math.cos(2 * a) * v * (1 - gal) + 0.08 * Math.sin(a) * gal) - 0.14 * w + 0.04 * st;
+    m.body.rotation.x = m._bx0 + gal * 0.12 * Math.cos(a) + 0.12 * w + lerp(-0.35, 0.3, lt) * L + 0.18 * st - 0.2 * hit + breathe * idle;
+    m.body.rotation.z = Math.sin(a) * 0.04 * v * (1 - gal) + sat(-m._turn * 0.05, 0.2) + 0.12 * hit + shake;
+    m.head.rotation.x = -(m.body.rotation.x - m._bx0) * 0.6 + 0.05 * Math.sin(2 * a) * v + sniff + 0.25 * w - 0.35 * hit + 0.2 * st;
+    m.head.rotation.y = lookY;
+    const tx0 = m._tx0;
+    m.tail.rotation.x = lerp(tx0 + breathe * 3 - 0.3 * v + 0.15 * gal * Math.sin(a * 2), tx0 + 0.55 + 0.15 * Math.sin(t * 14), w) - 0.6 * dk;
+    m.tail.rotation.y = Math.sin(a * 0.5) * 0.35 * v + idle * 0.3 * Math.sin(t * 1.3) - sat(m._turn * 0.12, 0.5) + w * 0.12 * Math.sin(t * 9);
+    return;
   }
+  // mono: corre a cuatro patas apoyando los brazos, en reposo mira y se rasca
+  const sw = Math.sin(a) * v, scratch = idle * Math.max(0, Math.sin(t * 0.33)) ** 10;
+  m.body.position.y = m._y0 + 0.05 * Math.cos(2 * a) * v + breathe * idle - 0.06 * w;
+  m.body.rotation.x = m._bx0 + 0.25 * v - 0.35 * w + 0.55 * st - 0.2 * hit;
+  m.body.rotation.z = Math.sin(a) * 0.08 * v + sat(-m._turn * 0.05, 0.2) + 0.15 * hit;
+  m.body.rotation.y = 0;
+  let aL = sw * 1.0 - 0.15 * v, aR = -sw * 1.0 - 0.15 * v;
+  aR = lerp(aR, -2.6, scratch) + Math.sin(t * 16) * 0.12 * scratch;
+  const up = -2.5 + Math.sin(t * 20) * 0.15;
+  aL = lerp(aL, up, w) + 1.9 * st; aR = lerp(aR, up, w) + 1.9 * st;
+  m.legs[0].rotation.set(lerp(aL, -0.3, dk), 0, -0.25 * v - 0.3 * w); m.legs[1].rotation.set(lerp(aR, -0.3, dk), 0, 0.25 * v + 0.3 * w + 0.3 * scratch);
+  m.legs[2].rotation.x = lerp(-sw * 0.9 + 0.15 * w, 0.4, dk); m.legs[3].rotation.x = lerp(sw * 0.9 + 0.15 * w, 0.4, dk);
+  m.head.rotation.x = -(m.body.rotation.x - m._bx0) * 0.6 + 0.04 * Math.sin(2 * a) * v - 0.2 * hit + 0.3 * scratch;
+  m.head.rotation.y = lookY + 0.25 * scratch;
+  m.tail.rotation.x = m._tx0 + 0.25 * v * Math.sin(a * 2) + breathe * 4;
+  m.tail.rotation.y = Math.sin(a * 0.4) * 0.5 * v + idle * 0.4 * Math.sin(t * 0.9);
 }

@@ -47,8 +47,12 @@ class Creature {
   update(dt) {
     const P = G.P, m = this.model;
     if (this.dead) {
-      this.deadT -= dt; m.group.rotation.z = Math.min(Math.PI / 2, m.group.rotation.z + dt * 6);
-      m.group.position.y -= dt * 0.3; if (this.deadT <= 0) this.remove = true; return;
+      // cae de lado con un pequeño rebote, encoge las patas y luego se hunde
+      this.deadT -= dt; const k = 1.2 - this.deadT, x = Math.min(1, k / 0.5) - 1;
+      m.group.rotation.z = Math.PI / 2 * (1 + 2.7 * x * x * x + 1.7 * x * x);
+      if (k > 0.75) m.group.position.y -= dt * 0.7;
+      m.hurt = 0; animCreature(m, this.walk, 0, 'dead');
+      if (this.deadT <= 0) this.remove = true; return;
     }
     this.flashT -= dt; this.t -= dt;
     if (this.bleed > 0) { this.bleed -= dt; this.hp -= 3 * dt; if (this.hp <= 0) return this.die(); }
@@ -144,6 +148,7 @@ class Creature {
     // aspecto
     m.group.position.set(this.x, this.y + (pose === 'leap' && !this.fly ? Math.sin((0.45 - this.t) / 0.45 * Math.PI) * 1.2 : 0), this.z);
     m.group.rotation.y = this.yaw;
+    m.hurt = this.flashT;
     animCreature(m, this.walk, Math.min(1, spd / 3), pose);
     flash(m, this.flashT > 0 ? 1 : pose === 'wind' ? 0.45 : 0, this.flashT > 0 ? 0xffffff : 0xff6a20);
     if (this.def.stealth) {
