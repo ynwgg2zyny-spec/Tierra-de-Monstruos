@@ -54,7 +54,7 @@ class Boss {
     else if (this.phase === 2 && this.hp < this.maxHp * 0.33) this.toPhase(3);
   }
   toPhase(n) {
-    this.phase = n; this.go('roar', 1.8); this.inv = true; removeTele(this.tele);
+    this.phase = n; this.go('roar', 1.8); this.inv = true; removeTele(this.tele); this.jumpY = 0; // si cambia de fase en pleno salto, que no se quede flotando
     G.shake = 0.6;
     toast(n === 2 ? this.cfg.p2 : this.cfg.p3, 'bad', 5);
     if (n === 3 && this.cfg.destroysTrees) {
@@ -233,32 +233,70 @@ class Boss {
     else if (pick === 'summon') { this.summonCd = 22; this.go('summon', 0.9); floatText({ x: this.x, y: this.y + 7, z: this.z }, cfg.summonCry, 'bad'); }
     else if (pick === 'jump') { this.jx = P.x; this.jz = P.z; this.tele = telegraph({ x: P.x, z: P.z, r: 4, dur: 1.0 }); this.go('jump', 1.0); }
   }
+  // Animación del jefe: cada estado marca una postura objetivo y las articulaciones la siguen con suavidad
+  // (rápido en los golpes, lento al recuperarse), con respiración, balanceo al andar, codos y la cabeza siguiendo al jugador.
   pose(state, dt, move = 0) {
-    const m = this.model, g = m.group, cfg = this.cfg;
+    const m = this.model, g = m.group, cfg = this.cfg, now = performance.now() / 1000, P = G.P;
     if (m.lake) this.emerge = (this.emerge || 0) + ((state === 'sleep' ? 0 : 1) - (this.emerge || 0)) * Math.min(1, dt * 1.5); // sale del agua al despertar
     g.position.set(this.x, this.y + (this.jumpY || 0) + (this.hover || 0) + (m.lake ? lerp(-10, -0.3, this.emerge) : 0), this.z); g.rotation.y = this.yaw;
-    const s = Math.sin(this.walk * 1.2) * (move ? 0.6 : 0);
-    let aL = s, aR = -s, bodyX = 0.35;
-    if (state === 'sleep') { aL = aR = 0.3; bodyX = 0.6 + Math.sin(performance.now() / 700) * 0.05; }
-    if (state === 'roar') { aL = aR = -2.6; bodyX = -0.1; }
-    if (state === 'slam') { const k = this.t; aL = aR = k > 0.15 ? -2.8 : 0.4; }
-    if (state === 'swipe') { aR = this.t > 0.15 ? -1.8 : 1.2; }
-    if (state === 'rock') { aR = -2.9; }
-    if (state === 'chargeWind') { bodyX = 0.9; aL = aR = 0.8; }
-    if (state === 'charge') { bodyX = 0.9; aL = aR = Math.sin(this.walk * 3) * 1.2; this.walk += dt * 18; }
-    if (state === 'stun') { bodyX = 0.15; aL = aR = 0.2; m.head.rotation.y = Math.sin(performance.now() / 120) * 0.4; } else m.head.rotation.y = 0;
-    if (state === 'summon' || state === 'rain' || state === 'screech') { aL = aR = -2.4; bodyX = -0.15; }
-    if (state === 'jump') { aL = aR = -2.6; }
-    if (cfg.fly && state !== 'stun' && state !== 'sleep') { const f = Math.sin(performance.now() / 110) * 0.5; aL = -1.4 + f; aR = -1.4 - f; m.armL.rotation.z = -0.6; m.armR.rotation.z = 0.6; }
-    if (m.lake) { // tentáculos ondulando
-      const k = performance.now() / 400; m.legL.rotation.x = Math.sin(k) * 0.4; m.legR.rotation.x = Math.sin(k + 1.5) * 0.4;
-      bodyX = state === 'charge' || state === 'chargeWind' ? 0.6 : state === 'stun' ? 0.9 : state === 'sleep' ? 0.2 : 0.05;
-      m.neck.rotation.x = state === 'swipe' ? (this.t > 0.15 ? -0.3 : 0.7) : state === 'rock' ? -0.4 : Math.sin(k * 0.7) * 0.08;
+    if (!this.ap) { m._bx0 = m.body.rotation.x; m._by0 = m.body.position.y; this.ap = { aLx: 0.3, aRx: 0.3, aLz: 0, aRz: 0, eL: 0, eR: 0, bx: m._bx0, bY: 0, bz: 0, by: 0, hx: 0, hy: 0, lL: 0, lR: 0, nk: 0 }; }
+    const B0 = m._bx0, mv = move ? 1 : 0, wk = this.walk * 1.2, s = Math.sin(wk) * mv, br = Math.sin(now * 1.7), t = this.t;
+    // postura base: respira en reposo; al andar balancea brazos, hombros y cadera
+    const T = { aLx: s * 0.6 + br * 0.04, aRx: -s * 0.6 + br * 0.04, aLz: -0.06 - br * 0.02, aRz: 0.06 + br * 0.02, eL: -0.2 - 0.15 * mv, eR: -0.2 - 0.15 * mv,
+      bx: B0 + br * 0.025 + 0.08 * mv, bY: -s * 0.12, bz: s * 0.07, by: br * 0.02 + Math.abs(Math.cos(wk)) * 0.07 * mv, hx: 0, hy: 0, lL: s * 0.6, lR: -s * 0.6, nk: 0 };
+    let rate = 9;
+    const both = (x, z = 0, e = -0.2) => { T.aLx = T.aRx = x; T.aLz = -z; T.aRz = z; T.eL = T.eR = e; };
+    if (m.stiff && (state === 'chase' || state === 'recover')) { both(-1.35, 0.05, -0.12); T.aLx += s * 0.15; T.aRx -= s * 0.15; T.bz = s * 0.12; } // la Momia anda con los brazos por delante
+    if (state === 'sleep') { both(0.3, 0.05, -0.5); T.bx = B0 + 0.3 + Math.sin(now * 0.9) * 0.05; T.hx = 0.45; T.by = -0.12; rate = 3; }
+    else if (state === 'roar') {
+      T.bx = B0 - 0.4; T.hx = -0.5; T.bz = Math.sin(now * 31) * 0.025; T.by = 0.1;
+      if (m.chest) { const q = Math.sin(now * 15); T.aLx = -0.95 + 0.45 * q; T.aRx = -0.95 - 0.45 * q; T.aLz = 0.4; T.aRz = -0.4; T.eL = T.eR = -1.9; rate = 22; } // se golpea el pecho
+      else both(-2.5 + Math.sin(now * 20) * 0.08, 0.7, -0.35);
     }
-    m.armL.rotation.x += (aL - m.armL.rotation.x) * Math.min(1, dt * 12);
-    m.armR.rotation.x += (aR - m.armR.rotation.x) * Math.min(1, dt * 12);
-    m.body.rotation.x += (bodyX - m.body.rotation.x) * Math.min(1, dt * 8);
-    if (!m.lake) { m.legL.rotation.x = s; m.legR.rotation.x = -s; }
+    else if (state === 'slam') { // levanta los dos brazos arqueando la espalda y los descarga de golpe
+      if (t > 0.15) { both(-2.9, 0.15, -0.5); T.bx = B0 - 0.4; T.by = 0.18; T.hx = -0.3; rate = 12; }
+      else { both(0.35, 0.1, -0.1); T.bx = B0 + 0.6; T.by = -0.3; T.hx = 0.3; rate = 34; }
+    }
+    else if (state === 'swipe') { // lleva el brazo atrás girando el cuerpo y barre por delante
+      if (t > 0.14) { T.aRx = 0.9; T.aRz = 1.1; T.eR = -0.9; T.bY = -0.55; T.aLx = -0.6; T.eL = -1.0; T.bx = B0 - 0.05; T.nk = -0.3; rate = 14; }
+      else { T.aRx = -1.5; T.aRz = -0.7; T.eR = -0.15; T.bY = 0.7; T.bx = B0 + 0.3; T.aLx = 0.5; T.nk = 0.7; rate = 34; }
+    }
+    else if (state === 'rock') {
+      if (t > 0.15) { T.aRx = -3.0; T.eR = -0.9; T.aRz = 0.2; T.bY = -0.4; T.bx = B0 - 0.25; T.aLx = -0.9; T.eL = -0.6; T.nk = -0.4; rate = 14; }
+      else { T.aRx = -0.7; T.eR = -0.05; T.bY = 0.45; T.bx = B0 + 0.4; T.nk = 0.3; rate = 32; }
+    }
+    else if (state === 'chargeWind') { both(0.7, 0.15, -0.6); T.bx = B0 + 0.55; T.hx = 0.3; T.by = -0.15; T.lR = Math.max(0, Math.sin(now * 11)) * 0.7; T.bz = Math.sin(now * 28) * 0.02; rate = 12; } // rasca el suelo antes de embestir
+    else if (state === 'charge') { this.walk += dt * 18; const q = Math.sin(this.walk * 3); T.aLx = q * 1.2; T.aRx = -q * 1.2; T.eL = T.eR = -0.5; T.lL = -q * 0.9; T.lR = q * 0.9; T.bx = B0 + 0.55; T.hx = 0.2; T.by = Math.abs(q) * 0.12; rate = 26; }
+    else if (state === 'stun') { both(0.25, 0.12, -0.05); T.bx = B0 + 0.25 + Math.sin(now * 2.1) * 0.08; T.bz = Math.sin(now * 2.6) * 0.12; T.hx = 0.4; T.hy = Math.sin(now * 5) * 0.5; T.by = -0.1; rate = 6; }
+    else if (state === 'summon' || state === 'rain' || state === 'screech') { both(-2.45, 0.55, -0.3); T.bx = B0 - 0.5; T.hx = -0.5; T.by = 0.08; if (state === 'screech') T.bz = Math.sin(now * 34) * 0.03; rate = 12; }
+    else if (state === 'jump') { // se agacha, salta con los brazos en alto y cae encogido
+      const k = 1 - t;
+      if (k < 0.16) { both(0.8, 0.2, -0.7); T.bx = B0 + 0.5; T.by = -0.4; rate = 22; }
+      else if (k < 0.82) { both(-2.6, 0.5, -0.2); T.lL = T.lR = -0.8; T.bx = B0 - 0.2; rate = 14; }
+      else { both(-0.2, 0.3, -0.4); T.bx = B0 + 0.55; T.lL = T.lR = -0.2; rate = 30; }
+    }
+    if (state !== 'sleep' && state !== 'stun') T.hy += Math.max(-0.7, Math.min(0.7, angDiff(this.yaw, Math.atan2(P.x - this.x, P.z - this.z)))) * 0.8; // sigue al jugador con la cabeza
+    if (this.flashT > 0) { T.bx -= 0.14; T.hx -= 0.25; rate = Math.max(rate, 24); } // encaja el golpe
+    if (cfg.fly && this.hover > 0.4) { // en vuelo bate las alas y cuelgan las patas
+      const f = Math.sin(now * 9); T.aLz = -0.25 - 0.6 * f; T.aRz = 0.25 + 0.6 * f; T.by -= f * 0.14; T.lL = T.lR = 0.35;
+      if (state === 'chase' || state === 'recover' || state === 'charge' || state === 'chargeWind') { T.aLx = T.aRx = -0.45; T.eL = T.eR = -0.5 - 0.3 * f; }
+      rate = Math.max(rate, 18);
+    }
+    if (m.lake) T.bx = state === 'charge' || state === 'chargeWind' ? 0.6 : state === 'stun' ? 0.9 : state === 'sleep' ? 0.2 : 0.05 + br * 0.03;
+    const ap = this.ap, kk = 1 - Math.exp(-rate * dt);
+    for (const key in T) ap[key] += (T[key] - ap[key]) * kk;
+    m.head.rotation.set(ap.hx, ap.hy, 0);
+    if (m.elbowL) { m.elbowL.rotation.x = ap.eL; m.elbowR.rotation.x = ap.eR; }
+    if (m.lake) { // tentáculos ondulando y cuello que muerde
+      const k = now * 2.5; m.legL.rotation.x = Math.sin(k) * 0.4; m.legR.rotation.x = Math.sin(k + 1.5) * 0.4;
+      m.armL.rotation.x = ap.aLx + Math.sin(k + 0.7) * 0.25; m.armR.rotation.x = ap.aRx + Math.sin(k + 2.2) * 0.25;
+      m.body.rotation.x = ap.bx; m.neck.rotation.x = ap.nk + Math.sin(k * 0.7) * 0.08; m.neck.rotation.z = Math.sin(k * 0.45) * 0.06;
+    } else {
+      m.armL.rotation.x = ap.aLx; m.armR.rotation.x = ap.aRx; m.armL.rotation.z = ap.aLz; m.armR.rotation.z = ap.aRz;
+      m.body.rotation.set(ap.bx, ap.bY, ap.bz); m.body.position.y = m._by0 + ap.by;
+      const keep = (ap.bx - B0) * 0.5; // al inclinar el cuerpo, las piernas siguen apoyadas
+      m.legL.rotation.x = ap.lL - keep; m.legR.rotation.x = ap.lR - keep;
+    }
   }
 }
 

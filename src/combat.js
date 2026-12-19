@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { toonMat, addOutline, OUTLINE } from './toon.js';
 import { G } from './state.js';
-import { heightAt, isWall, blastObjects } from './world.js';
+import { heightAt, isWall, blastObjects, floorAt } from './world.js';
 import { alertNoise } from './creatures.js';
 import { R, playerHurtFx, respawn } from './player.js';
 import { ARMORS, RES } from './data.js';
@@ -175,7 +175,8 @@ const v3 = new THREE.Vector3();
 export function updateCombat(dt) {
   const P = G.P;
   for (let i = projs.length - 1; i >= 0; i--) {
-    const p = projs[i]; p.life -= dt;
+    const p = projs[i]; if (!p) continue; // la lista se vacía si el jugador cae en mitad del bucle
+    p.life -= dt;
     if (p.kind === 'tnt' && p.fuse >= 0) { // en el suelo, con la mecha encendida
       p.fuse -= dt; if (Math.random() < dt * 30) burst({ x: p.x, y: p.y + 0.2, z: p.z }, '#ffd36a', 1);
       if (p.fuse <= 0) { removeTele(p.tele); G.scene.remove(p.m); projs.splice(i, 1); explode(p.x, p.z, p.dmg); }
@@ -193,10 +194,15 @@ export function updateCombat(dt) {
       if (p.hostile) {
         const t = hitT(P.x, P.z, 0.5), y = oy + (p.y - oy) * Math.max(0, t);
         if (t >= 0 && y > P.y && y < P.y + 2) { hurtPlayer(p.dmg, { x: ox, z: oz }, { kb: 0.6 }); done = true; }
-      } else for (const e of enemies()) {
-        const t = hitT(e.x, e.z, e.r + 0.25); if (t < 0) continue;
-        const y = oy + (p.y - oy) * t, ey = e.y || 0;
-        if (y > ey - 0.3 && y < ey + (e.h || 1.4) + 0.6) { damageEnemy(e, p.dmg, { x: ox, z: oz }, { gun: true, heavy: p.kb }); done = true; break; }
+      } else {
+        // de todos los enemigos en la trayectoria, acierta al primero que encuentra la bala
+        let best = null, bt = 2;
+        for (const e of enemies()) {
+          const t = hitT(e.x, e.z, e.r + 0.25); if (t < 0 || t >= bt) continue;
+          const y = oy + (p.y - oy) * t, ey = e.y || 0;
+          if (y > ey - 0.3 && y < ey + (e.h || 1.4) + 0.6) { best = e; bt = t; }
+        }
+        if (best) { damageEnemy(best, p.dmg, { x: ox, z: oz }, { gun: true, heavy: p.kb }); done = true; }
       }
       if (p.y < heightAt(p.x, p.z) || isWall(p.x, p.z)) { done = true; burst({ x: p.x, y: Math.max(p.y, heightAt(p.x, p.z) + 0.1), z: p.z }, '#b8ae9c', 2); }
     } else if (p.kind === 'tnt') {
@@ -225,15 +231,15 @@ export function updateCombat(dt) {
     if (done) { G.scene.remove(p.m); projs.splice(i, 1); }
   }
   for (let i = teles.length - 1; i >= 0; i--) {
-    const t = teles[i]; if (t.dead) { teles.splice(i, 1); continue; }
+    const t = teles[i]; if (!t) continue; if (t.dead) { teles.splice(i, 1); continue; }
     t.t += dt; const k = Math.min(1, t.t / t.dur);
     if (t.len) t.inner.scale.set(1, k, 1), t.inner.position.z = t.len * k / 2; else t.inner.scale.setScalar(Math.max(0.01, k));
     if (t.follow) { t.g.position.set(t.follow.x, heightAt(t.follow.x, t.follow.z) + 0.12, t.follow.z); }
     if (t.t >= t.dur) { removeTele(t); teles.splice(i, 1); t.onDone && t.onDone(); }
   }
   for (let i = waves.length - 1; i >= 0; i--) {
-    const w = waves[i]; w.r += w.speed * dt; w.m.scale.setScalar(w.r); w.m.material.opacity = 0.85 * (1 - w.r / w.maxR);
-    const d = Math.hypot(P.x - w.x, P.z - w.z), airborne = P.y - heightAt(P.x, P.z) > 0.45; // saltando se esquiva la onda
+    const w = waves[i]; if (!w) continue; w.r += w.speed * dt; w.m.scale.setScalar(w.r); w.m.material.opacity = 0.85 * (1 - w.r / w.maxR);
+    const d = Math.hypot(P.x - w.x, P.z - w.z), airborne = P.y - floorAt(P.x, P.z) > 0.45; // saltando se esquiva la onda
     if (!w.hit && !w.fx && !airborne && Math.abs(d - w.r) < 0.7) { if (hurtPlayer(w.dmg, w, { kb: 2.5, silent: false })) w.hit = true; }
     if (w.r >= w.maxR) { G.scene.remove(w.m); waves.splice(i, 1); }
   }

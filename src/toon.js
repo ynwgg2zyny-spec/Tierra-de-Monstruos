@@ -1,10 +1,34 @@
 // Estilo "cel-shading": sombras en 2 tonos y contornos negros (técnica del casco invertido)
 import * as THREE from 'three';
 
-// Rampa de luz de 2 tonos: lado en sombra / lado iluminado
-const ramp = new THREE.DataTexture(new Uint8Array([105, 255]), 2, 1, THREE.RedFormat);
+// Rampa de luz de 3 tonos, como en los dibujos animados: sombra (teñida de azul violáceo, no gris),
+// media luz y luz plena. Los cortes entre tonos son duros.
+const ramp = new THREE.DataTexture(new Uint8Array([
+  88, 96, 146, 255,
+  88, 96, 146, 255,
+  188, 190, 210, 255,
+  255, 255, 255, 255,
+]), 4, 1, THREE.RGBAFormat);
 ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.generateMipmaps = false; ramp.needsUpdate = true;
 export const TOON_RAMP = ramp;
+
+// Ajustes al sombreador toon de three.js (se aplican una vez, antes de dibujar nada):
+// 1) la rampa se lee en color (three solo usa el canal rojo), para poder teñir las sombras;
+// 2) "luz de contorno": un filo claro en el borde de los personajes por el lado iluminado (TDM_RIM).
+{
+  const C = THREE.ShaderChunk, a = 'vec3( texture2D( gradientMap, coord ).r )';
+  if (C.gradientmap_pars_fragment.includes(a)) C.gradientmap_pars_fragment = C.gradientmap_pars_fragment.replace(a, 'texture2D( gradientMap, coord ).rgb');
+  const RIM = /* glsl */`
+  #ifdef TDM_RIM
+    float tdmNV = saturate( dot( normalize( vViewPosition ), normal ) );
+    float tdmLit = dot( reflectedLight.directDiffuse, vec3( 1.0 ) ) / max( dot( diffuseColor.rgb, vec3( 1.0 ) ), 0.03 );
+    float tdmRim = ( 1.0 - step( 0.36, tdmNV ) ) * smoothstep( 0.2, 0.34, tdmLit );
+    outgoingLight += ( diffuseColor.rgb * 0.5 + vec3( 0.1, 0.09, 0.07 ) ) * tdmRim;
+  #endif
+  `;
+  const T = THREE.ShaderLib.toon;
+  for (const inc of ['#include <opaque_fragment>', '#include <output_fragment>']) if (T.fragmentShader.includes(inc)) { T.fragmentShader = T.fragmentShader.replace(inc, RIM + inc); break; }
+}
 
 const tmp = new THREE.Color();
 // Material toon con colores algo más vivos
@@ -75,7 +99,9 @@ function prepGeo(geo) {
 export function addOutline(root, thickness = OUTLINE.thick, own = false) {
   const om = outlineMat(thickness, own), list = [];
   root.traverse(o => { if (o.isMesh && !o.userData.isOutline && !o.userData.noOutline && o.material?.isMeshToonMaterial) list.push(o); });
+  const rim = thickness !== OUTLINE.fine; // personajes, fieras y jefes llevan luz de contorno; el paisaje no
   for (const me of list) {
+    if (rim && !me.material.defines?.TDM_RIM) { me.material.defines = { ...(me.material.defines || {}), TDM_RIM: '' }; me.material.needsUpdate = true; }
     prepGeo(me.geometry);
     const ol = new THREE.Mesh(me.geometry, om);
     ol.userData.isOutline = true; ol.castShadow = false; ol.receiveShadow = false; ol.raycast = () => {};

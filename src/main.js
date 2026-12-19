@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { G } from './state.js';
 import { CLASSES, SKINS, OUTFITS, STATION_POS, WEAPONS } from './data.js';
-import { buildWorld, updateWorld, heightAt, merchant } from './world.js';
+import { buildWorld, updateWorld, updateNpcs, heightAt, merchant } from './world.js';
 import { initInput, took, resetInput } from './input.js';
 import { newPlayer, spawnPlayerModel, updatePlayer, cam } from './player.js';
 import { updateCombat, clearCombat } from './combat.js';
@@ -22,7 +22,7 @@ Object.assign(G, { renderer, scene, camera });
 try { G.quality = localStorage.getItem('tdm3d-quality') || (matchMedia('(pointer:coarse)').matches ? 'low' : 'high'); } catch (e) { G.quality = 'high'; }
 
 function applyQuality() {
-  renderer.shadowMap.enabled = G.quality === 'high'; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = G.quality === 'high'; renderer.shadowMap.type = THREE.PCFShadowMap; // sombras de borde nítido, a juego con el dibujo
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, G.quality === 'high' ? 2 : 1.25));
   scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.needsUpdate = true); });
   resize();
@@ -190,7 +190,7 @@ function frame(now) {
     menuA += dt * 0.05; const x = STATION_POS.x + Math.cos(menuA) * 26, z = STATION_POS.z + Math.sin(menuA) * 26;
     camera.position.set(x, heightAt(x, z) + 9, z); camera.lookAt(STATION_POS.x, heightAt(STATION_POS.x, STATION_POS.z) + 2, STATION_POS.z);
   }
-  if (worldSeed !== null) renderer.render(scene, camera);
+  if (worldSeed !== null) { if (!G.paused || G.mode !== 'play') updateNpcs(dt); renderer.render(scene, camera); }
 }
 
 /* ---------------- Inicio ---------------- */

@@ -67,6 +67,9 @@ export function heightAt(x, z) {
 }
 export const isWater = (x, z) => heightAt(x, z) < WORLD.WATER_Y - 0.05;
 export const waterDepth = (x, z) => Math.max(0, WORLD.WATER_Y - heightAt(x, z));
+// Suelo para el jugador: en aguas profundas flota (nada) en vez de andar por el fondo
+export const SWIM_DEPTH = 1.25;
+export const floorAt = (x, z) => Math.max(heightAt(x, z), WORLD.WATER_Y - SWIM_DEPTH);
 
 /* ---------------- Rejilla espacial ---------------- */
 const key = (cx, cz) => cx * 1000 + cz;
@@ -505,8 +508,9 @@ export function hitObject(o, tools) {
   return { give: k.give, poison: !!k.poison, kind: o.kind };
 }
 export function destroyObject(o, regrow = 200) { if (o.alive && o.kind !== 'solid') { o.alive = false; o.regrow = regrow; setObjVisible(o, false); } }
+// Los personajes de la estación se animan en cada fotograma (el resto del mundo, cada medio segundo)
+export function updateNpcs(dt) { npcIdle(merchant, dt); npcIdle(sheriff, dt); npcIdle(rosa, dt); }
 export function updateWorld(dt) {
-  npcIdle(merchant, dt); npcIdle(sheriff, dt); npcIdle(rosa, dt);
   if (waterTex) { const k = performance.now() / 1000; waterTex.offset.set(k * 0.012, Math.sin(k * 0.3) * 0.02); }
   for (const o of objects) {
     if (o.regrow > 0 && (!o.alive || o.empty)) {

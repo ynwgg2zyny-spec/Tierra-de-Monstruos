@@ -54,11 +54,12 @@ export function buildHumanoid({ skin, outfit, hat, pants = '#3a3027', hair = '#1
   sk.computeVertexNormals();
   at(head, new THREE.Mesh(sk, mSkin), 0, 0.2, 0).castShadow = true;
   // cara
+  const eyes = [], brows = [];
   for (const s of [-1, 1]) {
-    detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.07, 0.03), white), s * 0.077, 0.195, 0.176));
-    detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.066, 0.02), ink), s * 0.068, 0.192, 0.188));
-    detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.01), white), s * 0.058, 0.21, 0.2));
-    const brow = detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.022, 0.03), mHair), s * 0.078, 0.258, 0.172)); brow.rotation.z = s * -0.22;
+    eyes.push(detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.07, 0.03), white), s * 0.077, 0.195, 0.176)));
+    eyes.push(detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.066, 0.02), ink), s * 0.068, 0.192, 0.188)));
+    eyes.push(detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.01), white), s * 0.058, 0.21, 0.2)));
+    const brow = detail(at(head, new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.022, 0.03), mHair), s * 0.078, 0.258, 0.172)); brow.rotation.z = s * -0.22; brow.userData.s = s; brows.push(brow);
     at(head, new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.075, 0.055), mSkin), s * 0.178, 0.19, -0.01).castShadow = true; // orejas
   }
   const nose = detail(at(head, new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.07, 4), mSkin), 0, 0.155, 0.2)); nose.rotation.x = -0.35;
@@ -191,7 +192,7 @@ export function buildHumanoid({ skin, outfit, hat, pants = '#3a3027', hair = '#1
     group: g, body, torso: spine, spine, head, hairBack, tails, sash, HIP,
     armL: L.sh, armR: R.sh, elbowL: L.el, elbowR: R.el, handR: R.hand, handL: L.hand,
     legL: LL.hp, legR: LR.hp, kneeL: LL.kn, kneeR: LR.kn, ankleL: LL.an, ankleR: LR.an,
-    mats, weapon: null, outline, holsterGun, sw: { hair: 0, hairV: 0, tail: 0, tailV: 0 },
+    mats, weapon: null, outline, holsterGun, eyes, brows, sw: { hair: 0, hairV: 0, tail: 0, tailV: 0 },
   };
 }
 
@@ -325,7 +326,7 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   const now = performance.now() / 1000, dt = Math.min(0.05, now - (m._last || now)); m._last = now;
   const wid = m.weaponId || 'punos', bow = wid === 'arco', gun = GUNM[wid] || 0, armed = !!m.weapon && !bow, long = !!LONG[wid];
   // --- pesos suavizados ---
-  if (m._run === undefined) Object.assign(m, { _run: 0, _turn: 0, _acc: 0, _wAtk: 0, _wAir: 0, _land: 0, _atkLast: 0, _heavyLast: false, _yaw: m.group.rotation.y, _airPrev: 0, _draw: m._draw || 0 });
+  if (m._run === undefined) Object.assign(m, { _run: 0, _turn: 0, _acc: 0, _wAtk: 0, _wAir: 0, _land: 0, _atkLast: 0, _heavyLast: false, _yaw: m.group.rotation.y, _airPrev: 0, _draw: m._draw || 0, _dF: 1, _dS: 0, _wSwim: 0, _seedB: Math.random() });
   const prevRun = m._run;
   m._run = approach(m._run, Math.min(1, sp), sp > m._run ? 7 : 9, dt);
   const r = m._run, idle = 1 - r;
@@ -342,21 +343,26 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   m._draw = Math.max(0, m._draw - dt / 0.42);
 
   const s = Math.sin(a), c = Math.cos(a), br = Math.sin(now * 2.1), ws = Math.sin(now * 0.55);
+  // dirección del paso: F = hacia delante (1) o atrás (-1), S = de lado. Así no "corre de frente" al moverse de lado o retroceder
+  m._dF = approach(m._dF, m.dirF ?? 1, 10, dt); m._dS = approach(m._dS, m.dirS ?? 0, 10, dt);
+  const F = m._dF, S = m._dS, stride = 0.8 * (0.5 + 0.5 * Math.abs(F)), cK = c * Math.max(-1, Math.min(1, F * 3));
   // --- capa 1: andar / correr / reposo ---
   const P = {
     by: m.HIP + r * (0.035 * Math.cos(2 * a) - 0.03) - br * 0.005 * idle, bx: 0.025 * ws * idle, bz: 0,
     brx: 0, bry: -s * 0.16 * r, brz: c * 0.05 * r + 0.035 * ws * idle,
-    sx: 0.1 * r + 0.1 * r * r + br * 0.018 * idle, sy: s * 0.3 * r, sz: -c * 0.04 * r - 0.03 * ws * idle,
+    sx: (0.1 * r + 0.1 * r * r) * F + br * 0.018 * idle, sy: s * 0.3 * r, sz: -c * 0.04 * r - 0.03 * ws * idle,
     hx: 0, hy: 0, hz: 0,
-    lL: s * 0.8 * r - 0.04 * idle * (1 + ws), lR: -s * 0.8 * r - 0.04 * idle * (1 - ws),
-    kL: r * (0.15 + 1.2 * ((1 - c) / 2) ** 2) + idle * (0.06 + 0.1 * (1 - ws) / 2),
-    kR: r * (0.15 + 1.2 * ((1 + c) / 2) ** 2) + idle * (0.06 + 0.1 * (1 + ws) / 2),
+    lL: s * stride * r - 0.04 * idle * (1 + ws), lR: -s * stride * r - 0.04 * idle * (1 - ws),
+    kL: r * (0.15 + 1.2 * ((1 - cK) / 2) ** 2) + idle * (0.06 + 0.1 * (1 - ws) / 2),
+    kR: r * (0.15 + 1.2 * ((1 + cK) / 2) ** 2) + idle * (0.06 + 0.1 * (1 + ws) / 2),
     nL: -0.28 * r * ((1 + s) / 2) ** 2 + 0.25 * r * ((1 - s) / 2) ** 3, nR: -0.28 * r * ((1 - s) / 2) ** 2 + 0.25 * r * ((1 + s) / 2) ** 3,
     uLX: -s * 0.75 * r + br * 0.03 * idle, uLZ: -0.1 - 0.06 * idle - 0.06 * r,
     uRX: s * 0.75 * r - br * 0.03 * idle, uRZ: 0.1 + 0.06 * idle + 0.06 * r,
     eL: -(0.3 + 0.95 * r) - 0.3 * r * ((1 - s) / 2) ** 2, eR: -(0.3 + 0.95 * r) - 0.3 * r * ((1 + s) / 2) ** 2,
-    wL: 0, wR: 0,
+    wL: 0, wR: 0, lLz: 0, lRz: 0,
   };
+  // paso lateral: las piernas se abren y se cierran, y el cuerpo se inclina hacia donde va
+  { const open = 0.32 * Math.abs(S) * r * (0.5 + 0.5 * s); P.lLz = -open; P.lRz = open; P.brz -= 0.1 * S * r; }
   // inclinarse al acelerar y al girar; la cabeza mira hacia el giro
   P.sx += Math.max(-0.15, Math.min(0.2, m._acc * 0.07));
   P.brz += Math.max(-0.22, Math.min(0.22, -m._turn * 0.045)) * (0.3 + r);
@@ -425,18 +431,37 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
       if (standing) { A.bz = K([0, -0.06, 0.2, 0.1]); A.lR = K([0, -0.3, -0.5, -0.35]); A.lL = K([0, 0.2, 0.35, 0.25]); A.kL = K([0.1, 0.35, 0.5, 0.35]); A.by += K([0, -0.02, -0.07, -0.04]); }
     } else if (!armed) {
       // puñetazo: directo con giro de hombros, la otra mano en guardia
-      const K = v => kf(t, T4(v, 0.3, 0.5));
-      A.uRX = K([-0.5, -0.85, -1.55, -0.6]); A.eR = K([-1.6, -2.1, -0.05, -1.4]); A.uRZ = K([0.12, 0.25, 0.05, 0.12]);
-      A.uLX = -1.0; A.eL = -2.0; A.uLZ = -0.3;
-      A.sy = K([0, 0.4, -0.5, -0.1]); A.sx = K([0.05, 0.0, 0.25, 0.1]);
+      const K = v => kf(t, T4(v, 0.3, 0.5)), va = m.atkVar || 0;
+      if (va === 1) { // segundo golpe: directo de izquierda
+        A.uLX = K([-0.5, -0.85, -1.55, -0.6]); A.eL = K([-1.6, -2.1, -0.05, -1.4]); A.uLZ = K([-0.12, -0.25, -0.05, -0.12]);
+        A.uRX = -1.0; A.eR = -2.0; A.uRZ = 0.3;
+        A.sy = K([0, -0.4, 0.5, 0.1]); A.sx = K([0.05, 0.0, 0.25, 0.1]);
+      } else { // derechazo (el tercero, con más giro de cuerpo)
+        const tw = va === 2 ? 1.4 : 1;
+        A.uRX = K([-0.5, -0.85, -1.55, -0.6]); A.eR = K([-1.6, -2.1, -0.05, -1.4]); A.uRZ = K([0.12, 0.25, 0.05, 0.12]);
+        A.uLX = -1.0; A.eL = -2.0; A.uLZ = -0.3;
+        A.sy = K([0, 0.4 * tw, -0.5 * tw, -0.1]); A.sx = K([0.05, 0.0, 0.25 * tw, 0.1]);
+      }
       if (standing) { A.bz = K([0, -0.03, 0.12, 0.05]); A.lR = K([0, -0.15, -0.35, -0.2]); A.lL = K([0, 0.1, 0.25, 0.15]); A.kL = K([0.1, 0.2, 0.35, 0.2]); }
     } else {
       // tajo en diagonal: carga atrás, corta cruzando el cuerpo y acompaña el golpe
-      const K = v => kf(t, T4(v, 0.35, 0.6));
-      A.uRX = K([-0.6, -2.3, 0.35, -0.4]); A.uRZ = K([0.2, 0.8, -0.2, 0.2]); A.eR = K([-1.1, -1.0, -0.15, -0.8]);
-      A.wR = K([-0.3, -0.65, 0.35, 0]);
-      A.uLX = K([-0.4, -0.75, -0.2, -0.3]); A.eL = K([-1.3, -1.5, -1.1, -1.2]); A.uLZ = K([-0.3, -0.35, -0.15, -0.25]);
-      A.sy = K([0, 0.6, -0.55, -0.15]); A.sx = K([0.05, -0.12, 0.32, 0.1]); A.bry = K([0, 0.15, -0.22, -0.05]);
+      const K = v => kf(t, T4(v, 0.35, 0.6)), va = m.atkVar || 0;
+      if (va === 1) { // revés: el arma cruza de izquierda a derecha
+        A.uRX = K([-0.6, -1.5, -1.25, -0.4]); A.uRZ = K([0.2, -0.75, 0.95, 0.2]); A.eR = K([-1.1, -1.35, -0.1, -0.8]);
+        A.wR = K([-0.3, -0.9, -0.1, 0]);
+        A.uLX = K([-0.4, -0.3, -0.6, -0.3]); A.eL = K([-1.3, -1.2, -1.4, -1.2]); A.uLZ = K([-0.3, -0.2, -0.5, -0.25]);
+        A.sy = K([0, -0.5, 0.6, 0.15]); A.sx = K([0.05, 0.0, 0.15, 0.08]); A.bry = K([0, -0.15, 0.22, 0.05]);
+      } else if (va === 2) { // remate: tajo alto de arriba abajo
+        A.uRX = K([-0.6, -2.75, 0.2, -0.3]); A.uRZ = K([0.2, 0.15, -0.05, 0.15]); A.eR = K([-1.1, -0.9, -0.1, -0.7]);
+        A.wR = K([-0.3, -0.7, 0.3, 0]);
+        A.uLX = K([-0.4, -1.2, -0.1, -0.3]); A.eL = K([-1.3, -0.8, -0.9, -1.2]); A.uLZ = K([-0.3, -0.15, -0.2, -0.25]);
+        A.sy = K([0, 0.3, -0.25, 0]); A.sx = K([0.05, -0.25, 0.45, 0.15]);
+      } else { // tajo en diagonal de derecha a izquierda
+        A.uRX = K([-0.6, -2.3, 0.35, -0.4]); A.uRZ = K([0.2, 0.8, -0.2, 0.2]); A.eR = K([-1.1, -1.0, -0.15, -0.8]);
+        A.wR = K([-0.3, -0.65, 0.35, 0]);
+        A.uLX = K([-0.4, -0.75, -0.2, -0.3]); A.eL = K([-1.3, -1.5, -1.1, -1.2]); A.uLZ = K([-0.3, -0.35, -0.15, -0.25]);
+        A.sy = K([0, 0.6, -0.55, -0.15]); A.sx = K([0.05, -0.12, 0.32, 0.1]); A.bry = K([0, 0.15, -0.22, -0.05]);
+      }
       if (standing) {
         A.by += K([0, 0, -0.07, -0.04]); A.bz = K([0, -0.03, 0.12, 0.08]);
         A.lR = K([0, -0.25, -0.45, -0.3]); A.lL = K([0, 0.15, 0.35, 0.25]); A.kR = K([0.1, 0.25, 0.35, 0.3]); A.kL = K([0.1, 0.3, 0.45, 0.35]);
@@ -459,6 +484,22 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
     const A = { ...P, lL: -0.8, lR: 0.35, kL: 1.35, kR: 0.75, nL: 0.25, nR: 0.3, bry: 0, sx: plunging ? P.sx : 0.15, brz: P.brz * 0.5 };
     if (!plunging) Object.assign(A, { uLX: -0.55, uLZ: -0.6, eL: -0.75, sy: 0, hy: 0, hx: -0.1 }, armed ? {} : { uRX: -0.45, uRZ: 0.6, eR: -0.75 });
     for (const k in P) P[k] = lerp(P[k], A[k], w);
+  }
+  // --- nadar: a crol si avanza, flotando en el sitio si está quieto ---
+  m._wSwim = approach(m._wSwim, m.swim ? 1 : 0, 6, dt);
+  if (m._wSwim > 0.001) {
+    const st = now * (2.6 + 3 * r), cs = Math.sin(st), cc = Math.cos(st), fl = Math.sin(now * 10), tr = Math.sin(now * 2.6);
+    const A = { ...P, bz: 0, bry: 0, lLz: 0, lRz: 0, wL: 0 };
+    A.brx = 1.1 * r; A.by = m.HIP + 0.36 * r + 0.04 * tr; A.brz = 0.14 * cs * r;
+    A.sx = -0.12 * r; A.sy = 0.28 * cs * r; A.hx = -0.8 * r; A.hy = 0;
+    A.uLX = lerp(-0.55 + 0.3 * tr, -1.6 + 1.5 * cs, r); A.uRX = lerp(-0.55 - 0.3 * tr, -1.6 - 1.5 * cs, r);
+    A.uLZ = lerp(-0.95 - 0.2 * tr, -0.22, r); A.uRZ = lerp(0.95 + 0.2 * tr, 0.22, r);
+    A.eL = lerp(-0.7, -0.25 - 0.6 * Math.max(0, cc), r); A.eR = lerp(-0.7, -0.25 - 0.6 * Math.max(0, -cc), r);
+    A.lL = lerp(0.2 * tr, 0.4 * fl, r); A.lR = lerp(-0.2 * tr, -0.4 * fl, r);
+    A.kL = 0.3 + 0.3 * Math.max(0, fl) * r + 0.25 * Math.max(0, tr) * idle; A.kR = 0.3 + 0.3 * Math.max(0, -fl) * r + 0.25 * Math.max(0, -tr) * idle;
+    A.nL = A.nR = 0.55;
+    if (!armed && !gun) A.wR = 0;
+    for (const k in P) P[k] = lerp(P[k], A[k], m._wSwim);
   }
   // --- aterrizaje: flexiona las piernas y amortigua ---
   if (m._land > 0) {
@@ -483,6 +524,15 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
     P.sx = lerp(P.sx, 0.6, tuck); P.uLX = lerp(P.uLX, -0.9, tuck); P.uRX = lerp(P.uRX, -0.9, tuck);
     P.eL = lerp(P.eL, -1.6, tuck); P.eR = lerp(P.eR, -1.6, tuck); P.hx = lerp(P.hx, 0.4, tuck);
   }
+  // --- caer derrotado (m.deadK: 0..1): las rodillas ceden y cae de espaldas con los brazos abiertos ---
+  if (m.deadK > 0) {
+    const dk = Math.min(1, m.deadK), d = smooth(dk), fl = Math.sin(dk * Math.PI);
+    const D = { bx: 0, by: 0.2, bz: -0.25, brx: -1.5, bry: 0.2, brz: 0, sx: -0.1, sy: 0.15, sz: 0, hx: -0.35, hy: 0.5, hz: 0.2,
+      lL: -0.15, lR: 0.2, kL: 0.5 + 0.9 * fl, kR: 0.15 + 0.7 * fl, nL: 0.4, nR: 0.5, lLz: -0.2, lRz: 0.25,
+      uLX: -0.4 - 1.2 * fl, uLZ: -1.1, uRX: -0.3 - 1.4 * fl, uRZ: 1.25, eL: -0.5, eR: -0.3, wL: 0, wR: 0 };
+    for (const k in D) P[k] = lerp(P[k], D[k], d);
+    rollRX = 0;
+  }
   // --- suavizado final de cada articulación ---
   const Q = m._pose || (m._pose = { ...P });
   const rate = roll > 0 ? 40 : 26;
@@ -490,11 +540,14 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   m.body.position.set(Q.bx, Q.by, Q.bz); m.body.rotation.set(rollRX + Q.brx, Q.bry, Q.brz);
   m.spine.rotation.set(Q.sx, Q.sy, Q.sz);
   m.head.rotation.set(Q.hx - Q.sx * 0.5, Q.hy - (Q.sy + Q.bry) * 0.55, Q.hz - (Q.sz + Q.brz) * 0.6);
-  m.legL.rotation.set(Q.lL, 0, 0); m.legR.rotation.set(Q.lR, 0, 0); m.kneeL.rotation.x = Q.kL; m.kneeR.rotation.x = Q.kR;
+  m.legL.rotation.set(Q.lL, 0, Q.lLz); m.legR.rotation.set(Q.lR, 0, Q.lRz); m.kneeL.rotation.x = Q.kL; m.kneeR.rotation.x = Q.kR;
   m.ankleL.rotation.x = Q.nL; m.ankleR.rotation.x = Q.nR;
   m.armL.rotation.set(Q.uLX, 0, Q.uLZ); m.armR.rotation.set(Q.uRX, 0, Q.uRZ);
   m.elbowL.rotation.x = Q.eL; m.elbowR.rotation.x = Q.eR;
   m.handL.rotation.x = Q.wL; m.handR.rotation.x = Q.wR;
+  // --- cara: parpadea de vez en cuando y frunce el ceño al atacar ---
+  if (m.eyes) { const bp = (now * 0.27 + m._seedB) % 1, ey = m.deadK > 0.3 || bp > 0.965 ? 0.12 : 1; for (const e of m.eyes) e.scale.y = ey; }
+  if (m.brows) for (const b of m.brows) b.rotation.z = b.userData.s * -(0.22 + 0.3 * m._wAtk);
   // --- pelo y telas con inercia ---
   const sw = m.sw;
   spring(sw, 'hair', 0.15 + 0.75 * r + Math.abs(c) * 0.15 * r + (roll > 0 ? 0.6 : 0) + br * 0.03 * idle + m._wAir * 0.4, dt);
@@ -504,6 +557,15 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
   m.sash.rotation.set(-Math.max(0, sw.tail) * 0.6, 0, s * 0.15 * r);
 }
 
+// Pata de dos tramos (muslo + caña con zarpa) para que doble la rodilla al andar
+function leg2(parent, x, y, z, w, h, d, m) {
+  const p = pivot(parent, x, y, z), hu = h * 0.5, hl = h - hu;
+  p.add(box(w, hu + 0.03, d, m, 0, -hu / 2, 0));
+  const kn = pivot(p, 0, -hu, 0);
+  kn.add(box(w * 0.8, hl, d * 0.8, m, 0, -hl / 2, 0));
+  kn.add(box(w * 1.05, h * 0.13, d * 1.3, m, 0, -hl + h * 0.065, d * 0.14));
+  p.userData.knee = kn; return p;
+}
 /* ---------------- Felinos ---------------- */
 export function buildCat(kind) {
   const g = new THREE.Group(), tiger = kind === 'tigre';
@@ -525,13 +587,14 @@ export function buildCat(kind) {
   head.add(box(0.1 * sc, 0.12 * sc, 0.06 * sc, earM, 0.16 * sc, 0.24 * sc, -0.05));
   const legs = [];
   for (const [x, z] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
-    const p = pivot(body, x * 0.18 * sc, -0.15 * sc, z * 0.48 * sc);
-    p.add(box(0.15 * sc, 0.55 * sc, 0.16 * sc, base, 0, -0.27 * sc, 0)); legs.push(p);
+    legs.push(leg2(body, x * 0.18 * sc, -0.15 * sc, z * 0.48 * sc, 0.15 * sc, 0.55 * sc, 0.16 * sc, base));
   }
+  // cola en dos tramos: la punta se mueve con retraso, como un látigo
   const tail = pivot(body, 0, 0.12 * sc, -0.65 * sc);
-  const t1 = box(0.08 * sc, 0.08 * sc, 0.8 * sc, base, 0, 0, -0.4 * sc); tail.add(t1); tail.rotation.x = 0.5;
+  tail.add(box(0.08 * sc, 0.08 * sc, 0.42 * sc, base, 0, 0, -0.2 * sc)); tail.rotation.x = 0.5;
+  const tailTip = pivot(tail, 0, 0, -0.4 * sc); tailTip.add(box(0.07 * sc, 0.07 * sc, 0.42 * sc, base, 0, 0, -0.2 * sc));
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  return { group: g, body, head, legs, tail, mats, quad: true, outline: addOutline(g, OUTLINE.thick, true) };
+  return { group: g, body, head, legs, tail, tailTip, mats, quad: true, outline: addOutline(g, OUTLINE.thick, true) };
 }
 
 /* ---------------- Mono ---------------- */
@@ -572,16 +635,17 @@ export function buildGorilla(o = {}) {
   const arm = s => {
     const p = pivot(body, s * 0.82, 0.85, 0.05);
     p.add(box(0.42, 0.9, 0.42, fur, 0, -0.42, 0));
-    p.add(box(0.38, 0.75, 0.38, fur, 0, -1.15, 0.05));
-    p.add(box(0.46, 0.25, 0.5, skin, 0, -1.6, 0.08));
-    return p;
+    const el = pivot(p, 0, -0.85, 0.03); // codo
+    el.add(box(0.38, 0.75, 0.38, fur, 0, -0.3, 0.02));
+    el.add(box(0.46, 0.25, 0.5, skin, 0, -0.75, 0.05));
+    p.userData.el = el; return p;
   };
   const leg = s => { const p = pivot(body, s * 0.38, -0.05, -0.1); p.add(box(0.42, 0.75, 0.45, fur, 0, -0.35, 0)); p.add(box(0.44, 0.15, 0.6, skin, 0, -0.75, 0.08)); return p; };
   const armL = arm(-1), armR = arm(1), legL = leg(-1), legR = leg(1);
   if (o.horns) for (const sd of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.45, 5), mat('#5a6a7a')); h.position.set(sd * 0.26, 0.36, 0); h.rotation.z = -sd * 0.5; head.add(h); }
   if (o.mane) body.add(box(1.4, 0.35, 1.0, chest, 0, 1.0, 0));
   g.traverse(m => { if (m.isMesh) m.castShadow = true; });
-  return { group: g, body, head, armL, armR, legL, legR, mats, outline: addOutline(g, OUTLINE.boss, true) };
+  return { group: g, body, head, armL, armR, legL, legR, elbowL: armL.userData.el, elbowR: armR.userData.el, chest: true, mats, outline: addOutline(g, OUTLINE.boss, true) };
 }
 
 /* ---------------- Momia gigante ---------------- */
@@ -598,11 +662,11 @@ export function buildMummy() {
   head.add(box(0.55, 0.6, 0.5, wrap)); head.add(box(0.6, 0.08, 0.54, wrap2, 0, 0.1, 0)); head.add(box(0.6, 0.08, 0.54, wrap2, 0, -0.15, 0));
   head.add(box(0.12, 0.07, 0.03, eye, -0.13, 0.02, 0.26)); head.add(box(0.12, 0.07, 0.03, eye, 0.13, 0.02, 0.26));
   head.add(box(0.7, 0.18, 0.55, gold, 0, 0.32, -0.02));
-  const arm = sd => { const p = pivot(body, sd * 0.68, 1.15, 0); p.add(box(0.3, 0.95, 0.3, wrap, 0, -0.45, 0)); p.add(box(0.27, 0.8, 0.27, wrap2, 0, -1.2, 0.05)); p.add(box(0.32, 0.22, 0.34, wrap, 0, -1.65, 0.05)); return p; };
+  const arm = sd => { const p = pivot(body, sd * 0.68, 1.15, 0); p.add(box(0.3, 0.95, 0.3, wrap, 0, -0.45, 0)); const el = pivot(p, 0, -0.9, 0.03); el.add(box(0.27, 0.8, 0.27, wrap2, 0, -0.3, 0.02)); el.add(box(0.32, 0.22, 0.34, wrap, 0, -0.75, 0.02)); p.userData.el = el; return p; };
   const leg = sd => { const p = pivot(body, sd * 0.28, 0, 0); p.add(box(0.34, 1.3, 0.36, wrap, 0, -0.62, 0)); p.add(box(0.36, 0.14, 0.5, wrap2, 0, -1.25, 0.08)); return p; };
   const armL = arm(-1), armR = arm(1), legL = leg(-1), legR = leg(1);
   g.traverse(m => { if (m.isMesh) m.castShadow = true; });
-  return { group: g, body, head, armL, armR, legL, legR, mats, outline: addOutline(g, OUTLINE.boss, true) };
+  return { group: g, body, head, armL, armR, legL, legR, elbowL: armL.userData.el, elbowR: armR.userData.el, stiff: true, mats, outline: addOutline(g, OUTLINE.boss, true) };
 }
 
 /* ---------------- Monstruo del Lago (cuello largo y tentáculos que salen del agua) ---------------- */
@@ -638,7 +702,7 @@ export function buildBatBoss() {
   for (const sd of [-1, 1]) { const f = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.12, 4), mat('#ffffff')); f.position.set(sd * 0.07, -0.24, 0.36); f.rotation.x = Math.PI; head.add(f); }
   const arm = sd => {
     const p = pivot(body, sd * 0.6, 1.05, 0);
-    p.add(box(0.22, 0.9, 0.22, fur, 0, -0.42, 0)); p.add(box(0.18, 0.8, 0.18, skin, 0, -1.2, 0));
+    p.add(box(0.22, 0.9, 0.22, fur, 0, -0.42, 0)); const el = pivot(p, 0, -0.85, 0); el.add(box(0.18, 0.8, 0.18, skin, 0, -0.35, 0)); p.userData.el = el;
     const w = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -1.6, 0), new THREE.Vector3(sd * 1.8, -1.0, -0.2), new THREE.Vector3(0, 0, 0), new THREE.Vector3(sd * 1.8, -1.0, -0.2), new THREE.Vector3(sd * 1.6, 0.4, -0.2)]), wing);
     w.geometry.computeVertexNormals(); w.material.side = THREE.DoubleSide; w.userData.noOutline = true; p.add(w);
     return p;
@@ -646,7 +710,7 @@ export function buildBatBoss() {
   const leg = sd => { const p = pivot(body, sd * 0.25, 0, 0); p.add(box(0.26, 0.9, 0.28, fur, 0, -0.42, 0)); p.add(box(0.3, 0.12, 0.42, skin, 0, -0.9, 0.08)); return p; };
   const armL = arm(-1), armR = arm(1), legL = leg(-1), legR = leg(1);
   g.traverse(m => { if (m.isMesh) m.castShadow = true; });
-  return { group: g, body, head, armL, armR, legL, legR, mats, outline: addOutline(g, OUTLINE.boss, true) };
+  return { group: g, body, head, armL, armR, legL, legR, elbowL: armL.userData.el, elbowR: armR.userData.el, mats, outline: addOutline(g, OUTLINE.boss, true) };
 }
 
 /* ---------------- Cuadrúpedo genérico (chacal, lobo, cabra, oso, nutria, caimán) ---------------- */
@@ -666,7 +730,9 @@ export function buildQuad(o) {
   if (o.long) for (let i = -2; i <= 2; i++) body.add(box(0.12 * sc, 0.08 * sc, 0.12 * sc, base, 0, 0.2 * sc * 0.7, i * 0.25 * sc * L));
   const legs = [], lh = (o.low ? 0.25 : 0.55) * sc;
   for (const [x, z] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
-    const p = pivot(body, x * (o.low ? 0.3 : 0.17) * sc * st, -0.15 * sc * lowK, z * 0.46 * sc * L);
+    const lx = x * (o.low ? 0.3 : 0.17) * sc * st, ly = -0.15 * sc * lowK, lz = z * 0.46 * sc * L;
+    if (!o.low) { legs.push(leg2(body, lx, ly, lz, 0.15 * sc * st, lh, 0.16 * sc * st, base)); continue; }
+    const p = pivot(body, lx, ly, lz);
     p.add(box(0.15 * sc * st, lh, 0.16 * sc * st, base, 0, -lh / 2, 0)); legs.push(p);
   }
   const tail = pivot(body, 0, 0.1 * sc, -0.62 * sc * L);
@@ -849,6 +915,14 @@ export function animCreature(m, a, sp, pose) {
       let x = legX[i] + (fr ? -0.45 : 0.5) * w + (fr ? -1.25 : 1.15) * L + (fr ? -0.25 : 0.3) * hit * 0.3;
       if (i === 0) x += -1.3 * st; // la pata delantera da el zarpazo
       x = lerp(x, fr ? -0.5 : 0.5, dk);
+      const kn = m.legs[i].userData.knee;
+      if (kn) {
+        // la pata se recoge mientras avanza por el aire y se estira al apoyar; las traseras van algo dobladas (corvejón)
+        const lift = Math.max(0, -Math.cos(a + ph[i])) * Math.min(1, v * 2.2), rest = fr ? 0.06 : 0.5;
+        let kx = rest * (1 - L) + lift * (fr ? 1.05 : 0.8) + (fr ? 0.55 : 0.35) * w - (i === 0 ? 0.3 * st : 0);
+        kx = lerp(kx, 1.2, dk);
+        kn.rotation.x = kx; x -= (fr ? 0.03 : 0.27) * (1 - L) * (1 - dk) + kx * 0.12 * w;
+      }
       m.legs[i].rotation.x = x; m.legs[i].rotation.z = (i % 2 ? 1 : -1) * (0.06 * w + 0.15 * dk);
     }
     m.body.position.y = m._y0 + (0.035 * Math.cos(2 * a) * v * (1 - gal) + 0.08 * Math.sin(a) * gal) - 0.14 * w + 0.04 * st;
@@ -859,6 +933,7 @@ export function animCreature(m, a, sp, pose) {
     const tx0 = m._tx0;
     m.tail.rotation.x = lerp(tx0 + breathe * 3 - 0.3 * v + 0.15 * gal * Math.sin(a * 2), tx0 + 0.55 + 0.15 * Math.sin(t * 14), w) - 0.6 * dk;
     m.tail.rotation.y = Math.sin(a * 0.5) * 0.35 * v + idle * 0.3 * Math.sin(t * 1.3) - sat(m._turn * 0.12, 0.5) + w * 0.12 * Math.sin(t * 9);
+    if (m.tailTip) { m.tailTip.rotation.y = Math.sin(a * 0.5 - 0.9) * 0.45 * v + idle * 0.45 * Math.sin(t * 1.3 - 0.8) - sat(m._turn * 0.15, 0.6) + w * 0.3 * Math.sin(t * 9 - 1); m.tailTip.rotation.x = -0.35 + 0.25 * w - 0.2 * v; }
     return;
   }
   // mono: corre a cuatro patas apoyando los brazos, en reposo mira y se rasca

@@ -20,6 +20,7 @@ class Creature {
     this.wx = x; this.wz = z; this.flashT = 0; this.bleed = 0; this.kx = 0; this.kz = 0; this.aggro = false; this.alpha = 1;
     this.model = buildModel(this.def, type); this.human = this.def.model === 'human';
     if (this.def.stealth) { for (const m of this.model.mats) m.transparent = true; this.model.outline.transparent = true; }
+    this.model.group.position.set(x, this.y, z); // que no aparezca un instante en el centro del mapa
     G.scene.add(this.model.group);
   }
   get name() { return this.def.n; }
@@ -49,9 +50,10 @@ class Creature {
     if (this.dead) {
       // cae de lado con un pequeño rebote, encoge las patas y luego se hunde
       this.deadT -= dt; const k = 1.2 - this.deadT, x = Math.min(1, k / 0.5) - 1;
-      m.group.rotation.z = Math.PI / 2 * (1 + 2.7 * x * x * x + 1.7 * x * x);
       if (k > 0.75) m.group.position.y -= dt * 0.7;
-      m.hurt = 0; if (this.human) animHumanoid(m, this.walk, 0, -1, false, 0); else animCreature(m, this.walk, 0, 'dead');
+      m.hurt = 0;
+      if (this.human) { m.deadK = Math.max(0.01, k / 0.55); animHumanoid(m, this.walk, 0, -1, false, 0); } // el forajido se desploma de espaldas
+      else { m.group.rotation.z = Math.PI / 2 * (1 + 2.7 * x * x * x + 1.7 * x * x); animCreature(m, this.walk, 0, 'dead'); }
       if (this.deadT <= 0) this.remove = true; return;
     }
     this.flashT -= dt; this.t -= dt;
@@ -68,7 +70,7 @@ class Creature {
     if (G.camp && !this.summoned) {
       const cd = Math.hypot(this.x - G.camp.x, this.z - G.camp.z);
       if (cd < 8 && G.camp.parts.hoguera && this.state !== 'flee') { this.state = 'flee'; this.t = 3; }
-      if (G.camp.parts.empalizada && cd < 9) { this.x = G.camp.x + (this.x - G.camp.x) / cd * 9; this.z = G.camp.z + (this.z - G.camp.z) / cd * 9; }
+      if (G.camp.parts.empalizada && cd < 9 && cd > 0.01) { this.x = G.camp.x + (this.x - G.camp.x) / cd * 9; this.z = G.camp.z + (this.z - G.camp.z) / cd * 9; }
     }
 
     switch (this.state) {
@@ -158,6 +160,7 @@ class Creature {
         break;
     }
     if (this.stoleCd > 0) this.stoleCd -= dt;
+    if (this.tele && this.state !== 'wind') { removeTele(this.tele); this.tele = null; } // si deja de atacar (huye, lo interrumpen), se borra el aviso
     // movimiento
     if (tx !== null && spd > 0) {
       const a = Math.atan2(tx - this.x, tz - this.z);

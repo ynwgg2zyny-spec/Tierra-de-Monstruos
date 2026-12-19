@@ -357,7 +357,7 @@ function drawMini() {
   dot(STATION_POS.x, STATION_POS.z, '#4fbf7a', 6);
   dot(ARENA_POS.x, ARENA_POS.z, G.defeated ? '#777' : '#d4573b', 7);
   if (G.camp) dot(G.camp.x, G.camp.z, '#e2a440', 5);
-  for (const c of G.creatures) if (!c.dead && (c.type !== 'pantera' || c.alpha > 0.5) && Math.hypot(c.x - P.x, c.z - P.z) < 30) dot(c.x, c.z, c.def.dmg ? '#e98c74' : '#c9b48a', 2.5);
+  for (const c of G.creatures) if (!c.dead && (!c.def.stealth || c.alpha > 0.5) && Math.hypot(c.x - P.x, c.z - P.z) < 30) dot(c.x, c.z, c.def.dmg ? '#e98c74' : '#c9b48a', 2.5);
   g.restore();
   // jugador (siempre arriba = hacia donde mira la cámara)
   const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw), c = Math.cos(cam.yaw), s = Math.sin(cam.yaw);

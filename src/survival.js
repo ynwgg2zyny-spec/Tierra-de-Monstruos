@@ -48,7 +48,7 @@ export function initSky(scene) {
   if (B.terrain === 'desierto') fogDusk.set('#e89a5a');
   hemi = new THREE.HemisphereLight(B.dark ? 0x8a70c0 : 0xcfe8ff, B.hemiGround, 0.9); scene.add(hemi);
   sun = new THREE.DirectionalLight(0xfff1d6, 1.6); sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024); const sc = sun.shadow.camera; sc.left = sc.bottom = -30; sc.right = sc.top = 30; sc.near = 1; sc.far = 120;
+  sun.shadow.mapSize.set(2048, 2048); const sc = sun.shadow.camera; sc.left = sc.bottom = -30; sc.right = sc.top = 30; sc.near = 1; sc.far = 120;
   sun.shadow.bias = -0.0015; scene.add(sun); scene.add(sun.target);
   scene.fog = new THREE.Fog(fogDay, 25, 95); scene.background = fogDay.clone();
   buildCartoonSky(scene);

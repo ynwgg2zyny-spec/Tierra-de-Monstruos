@@ -5,7 +5,7 @@ import { input, took, keyLook } from './input.js';
 import { CLASSES, WEAPONS, STATION_POS, WORLD, ARMORS, WEAPON_LVL, RES, TROPHIES, GUNS } from './data.js';
 import { biome, COINS, coinName } from './biomes.js';
 import { buildHumanoid, setWeapon, setArmor, animHumanoid, flash } from './models.js';
-import { heightAt, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName, sheriff, rosa, notePos } from './world.js';
+import { heightAt, floorAt, SWIM_DEPTH, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName, sheriff, rosa, notePos } from './world.js';
 import { enemies, damageEnemy, spawnArrow, spawnBullet, spawnTnt, muzzleFx, burst, floatText, shockwaveFx, playerDied } from './combat.js';
 import { alertNoise } from './creatures.js';
 import { toast, openStation, openCamp, openBag, openSheriff, openNote, openRosa, sendTelegram } from './ui.js';
@@ -41,7 +41,8 @@ const armorSt = () => (G.P.armor ? ARMORS[G.P.armor].st : 1); // energía extra 
 // Parte "viva" (no se guarda): modelo, timers de combate...
 export const R = { model: null, iframes: 0, roll: 0, rollX: 0, rollZ: 0, atk: null, charge: 0, cd: 0, lock: null, walk: 0, stDelay: 0,
   harvCd: 0, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, hurtT: 0, ctx: null, moveX: 0, moveZ: 0, speed: 0,
-  air: false, vy: 0, plunge: false, reloadT: 0, reloadDur: 1, reloadGun: null, aimT: 0, autoReload: 0 };
+  air: false, vy: 0, plunge: false, reloadT: 0, reloadDur: 1, reloadGun: null, aimT: 0, autoReload: 0,
+  comboN: 0, comboT: 0, tnt: null, swim: false, dirF: 1, dirS: 0 };
 
 export function spawnPlayerModel() {
   const P = G.P;
@@ -66,7 +67,7 @@ export function spawnPlayerModel() {
   R.model = buildHumanoid({ skin: P.skin, outfit: P.outfit, hat: CLASSES[P.cls].hat, headwear: 'cowboy', felt: CLASSES[P.cls].felt, vest: '#5a3a26', bandana: 'neck', holster: true });
   G.scene.add(R.model.group); setWeapon(R.model, P.weapon, weaponLvl(P.weapon)); setArmor(R.model, P.armor);
   if (!torch) { torch = new THREE.PointLight(0xffa040, 0, 16, 1.6); G.scene.add(torch); }
-  Object.assign(R, { iframes: 0, roll: 0, atk: null, charge: 0, cd: 0, lock: null, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, air: false, vy: 0, plunge: false, reloadT: 0, aimT: 0, autoReload: 0 });
+  Object.assign(R, { iframes: 0, roll: 0, atk: null, charge: 0, cd: 0, lock: null, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, air: false, vy: 0, plunge: false, reloadT: 0, aimT: 0, autoReload: 0, comboN: 0, comboT: 0, tnt: null, swim: false });
   cam.yaw = Math.PI; // mira hacia +z al empezar
 }
 
@@ -84,7 +85,7 @@ export function updatePlayer(dt) {
   input.lookX = input.lookY = 0;
 
   // timers
-  R.iframes -= dt; R.cd -= dt; R.harvCd -= dt; R.skillCd -= dt; R.sprintT -= dt; R.doubleT -= dt; R.hurtT -= dt; R.stDelay -= dt;
+  R.iframes -= dt; R.cd -= dt; R.harvCd -= dt; R.skillCd -= dt; R.sprintT -= dt; R.doubleT -= dt; R.hurtT -= dt; R.stDelay -= dt; R.comboT -= dt;
   const swimDeep = waterDepth(P.x, P.z) > 1.1 && !R.air;
   if (swimDeep && biome().hazard === 'agua' && !P.items.flotador) {
     // Lagos: nadar en aguas profundas agota la energía; sin energía te ahogas
@@ -101,7 +102,7 @@ export function updatePlayer(dt) {
       R.lock = best; if (!best) toast('No hay enemigos cerca para fijar.');
     }
   }
-  if (R.lock && (R.lock.dead || Math.hypot(R.lock.x - P.x, R.lock.z - P.z) > 26)) R.lock = null;
+  if (R.lock && (R.lock.dead || R.lock.remove || (R.lock === G.boss && !G.boss.active) || Math.hypot(R.lock.x - P.x, R.lock.z - P.z) > 26)) R.lock = null;
   if (R.lock && G.camMode === 'third') {
     const want = Math.atan2(P.x - R.lock.x, P.z - R.lock.z);
     cam.yaw += angDiff(cam.yaw, want) * Math.min(1, dt * 5);
@@ -118,7 +119,8 @@ export function updatePlayer(dt) {
   } else { P.x += mx * spd * dt; P.z += mz * spd * dt; }
   collide(P, 0.4);
   // salto y gravedad
-  const ground = heightAt(P.x, P.z);
+  const ground = floorAt(P.x, P.z); // en aguas profundas flota
+  R.swim = deep > SWIM_DEPTH + 0.05 && !R.air;
   if (took('jump') && !R.air && R.roll <= 0 && deep < 0.7) {
     const cost = Math.round(8 * armorSt());
     if (P.stamina >= cost) { P.stamina -= cost; R.stDelay = 0.5; R.air = true; R.vy = 7.6; R.atk = null; R.charge = 0; }
@@ -129,6 +131,8 @@ export function updatePlayer(dt) {
     if (P.y <= ground) { P.y = ground; R.air = false; R.vy = 0; if (R.plunge) landPlunge(); }
   } else P.y = ground;
   R.speed = R.roll > 0 ? 1 : Math.min(1, ml);
+  // dirección del paso respecto a donde mira (para andar de lado o hacia atrás al fijar un enemigo)
+  if (ml > 0.05 && R.roll <= 0) { const ma = Math.atan2(mx, mz) - P.yaw; R.dirF = Math.cos(ma); R.dirS = Math.sin(ma); } else { R.dirF = 1; R.dirS = 0; }
   if (ml > 0.05) R.walk += dt * spd * 1.6 * Math.max(0.5, Math.min(1, ml));
 
   // orientación
@@ -147,7 +151,8 @@ export function updatePlayer(dt) {
   }
 
   // ataque: mantener = cargar, soltar = golpear
-  if (input.atk && R.roll <= 0 && !R.air) R.charge += dt;
+  const wNow = WEAPONS[P.weapon];
+  if (input.atk && R.roll <= 0 && !R.air && !wNow.gun && !wNow.throw) R.charge += dt; // las armas de fuego no se cargan
   if (took('atkUp')) { startAttack(); R.charge = 0; }
   if (R.atk) updateAttack(dt);
 
@@ -168,7 +173,7 @@ export function updatePlayer(dt) {
   m.group.visible = G.camMode === 'third';
   const isGun = WEAPONS[P.weapon].gun;
   const atkP = R.plunge ? 0.38 : R.atk ? R.atk.t / R.atk.dur : isGun ? (R.aimT > 0 ? 0.99 : -1) : (input.atk && R.charge > 0.1 ? 0.35 : -1);
-  m.hurt = R.hurtT;
+  m.hurt = R.hurtT; m.swim = R.swim; m.dirF = R.dirF; m.dirS = R.dirS; if (R.atk) m.atkVar = R.atk.v || 0;
   m.reload = R.reloadT > 0 ? 1 - R.reloadT / R.reloadDur : -1;
   if (m.holsterGun) m.holsterGun.visible = P.weapons.includes('revolver') && P.weapon !== 'revolver';
   animHumanoid(m, R.walk, R.air ? 0 : R.speed, atkP, R.plunge || (R.atk ? R.atk.heavy : R.charge > 0.45), R.roll > 0 ? 1 - R.roll / 0.42 : 0, R.air ? 1 : 0);
@@ -233,7 +238,9 @@ function startAttack() {
     spawnArrow({ x: P.x + dx * 0.6, y: P.y + 1.5, z: P.z + dz * 0.6 }, { x: dx, y: dy, z: dz }, weaponDmg('arco') * C().dmg * pw * consumePower() * (ammo === 'flechasFuego' ? 1.2 : 1), 34 * pw, ammo === 'flechasFuego' ? 'fire' : ammo === 'flechasVeneno' ? 'poison' : null);
     R.atk = { t: 0, dur: 0.3, heavy: false, hit: true }; R.cd = w.cd; return;
   }
-  R.atk = { t: 0, dur: heavy ? 0.5 : 0.3, heavy, hit: false };
+  // golpes encadenados: cada golpe rápido seguido cambia de movimiento (tajo, revés, tajo alto)
+  R.comboN = !heavy && R.comboT > 0 ? (R.comboN + 1) % 3 : 0; R.comboT = heavy ? 0 : 0.95;
+  R.atk = { t: 0, dur: heavy ? 0.5 : 0.3, heavy, hit: false, v: R.comboN };
   R.cd = w.cd + (heavy ? 0.15 : 0);
 }
 /* ---------------- Armas de fuego ---------------- */
@@ -277,6 +284,7 @@ export function startReload(manual = false) {
 function updateGuns(dt) {
   const P = G.P;
   R.aimT -= dt;
+  if (R.tnt && (R.tnt.t -= dt) <= 0) { const t = R.tnt; R.tnt = null; spawnTnt({ x: P.x + Math.sin(P.yaw) * 0.5, y: P.y + 1.9, z: P.z + Math.cos(P.yaw) * 0.5 }, t.tx, t.tz, t.dmg); }
   if (R.autoReload > 0) { R.autoReload -= dt; if (R.autoReload <= 0) startReload(); }
   if (R.reloadT > 0) {
     if (R.reloadGun !== P.weapon) R.reloadT = 0; // cambiar de arma cancela la recarga
@@ -302,7 +310,7 @@ function throwTnt(w) {
   const tx = P.x + Math.sin(P.yaw) * d, tz = P.z + Math.cos(P.yaw) * d;
   P.inv.dinamita--;
   R.atk = { t: 0, dur: 0.45, heavy: false, hit: true }; R.cd = w.cd;
-  setTimeout(() => spawnTnt({ x: P.x + Math.sin(P.yaw) * 0.5, y: P.y + 1.9, z: P.z + Math.cos(P.yaw) * 0.5 }, tx, tz, w.dmg * C().dmg), 200);
+  R.tnt = { t: 0.2, tx, tz, dmg: w.dmg * C().dmg }; // sale de la mano en mitad del gesto de lanzar
 }
 // Aterrizaje del ataque en salto: golpe en área alrededor
 function landPlunge() {
@@ -442,6 +450,6 @@ export function respawn() {
   const lost = Math.floor(money() * 0.3);
   P.x = at.x + 1.5; P.z = at.z + 1.5; P.hp = P.maxHp * 0.6; P.hunger = Math.max(P.hunger, 50); P.thirst = Math.max(P.thirst, 50);
   P.temp = 50; P.status.veneno = P.status.sangrado = 0; addMoney(-lost); P.stamina = 100;
-  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; R.reloadT = 0; P.y = heightAt(P.x, P.z);
+  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; R.reloadT = 0; R.tnt = null; R.charge = 0; R.comboT = 0; P.y = floorAt(P.x, P.z);
   toast(`Has caído… Despiertas en ${G.camp ? 'tu campamento' : 'la estación'}${lost ? ` y has perdido ${lost} de ${coinLabel()}` : ''}.`, 'bad', 5);
 }
