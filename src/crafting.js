@@ -8,9 +8,10 @@ import { mat } from './models.js';
 import { addOutline, OUTLINE } from './toon.js';
 import { equip, equipArmor, weaponLvl, refreshWeapon, money, addMoney, coinKey } from './player.js';
 import { toast } from './ui.js';
+import { ember } from './combat.js';
 import { save } from './save.js';
 
-let campGroup = null, fireLight = null, flame = null;
+let campGroup = null, fireLight = null, flame = null, flame2 = null, emberT = 0, fireY = 0;
 
 export function costOf(c) {
   if (G.P.cls !== 'ingeniero') return c;
@@ -130,7 +131,7 @@ function clearAround() {
 /* ---------------- Aspecto del campamento ---------------- */
 export function rebuildCamp() {
   if (campGroup) G.scene.remove(campGroup);
-  campGroup = null; flame = null;
+  campGroup = null; flame = flame2 = null;
   if (!G.camp) { if (fireLight) fireLight.intensity = 0; return; }
   const g = new THREE.Group(), cp = G.camp.parts, y = heightAt(G.camp.x, G.camp.z);
   g.position.set(G.camp.x, y, G.camp.z);
@@ -139,7 +140,8 @@ export function rebuildCamp() {
     const stone = mat('#8d8a82'), log = mat('#6b4a2e');
     for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28; add(new THREE.DodecahedronGeometry(0.22, 0), stone, Math.cos(a) * 0.65, 0.12, Math.sin(a) * 0.65); }
     for (let i = 0; i < 3; i++) add(new THREE.CylinderGeometry(0.08, 0.08, 1, 5), log, 0, 0.18, 0, i * 1.05, Math.PI / 2);
-    flame = add(new THREE.ConeGeometry(0.35, 0.9, 5), new THREE.MeshBasicMaterial({ color: 0xffa030 }), 0, 0.6, 0);
+    flame = add(new THREE.ConeGeometry(0.35, 0.9, 5), new THREE.MeshBasicMaterial({ color: 0xff8a20 }), 0, 0.6, 0);
+    flame2 = add(new THREE.ConeGeometry(0.2, 0.6, 5), new THREE.MeshBasicMaterial({ color: 0xffe070 }), 0, 0.5, 0); flame.castShadow = flame2.castShadow = false; flame.userData.noOutline = flame2.userData.noOutline = true; fireY = y;
     if (!fireLight) { fireLight = new THREE.PointLight(0xff8a30, 0, 18, 1.5); G.scene.add(fireLight); }
     fireLight.position.set(G.camp.x, y + 1.4, G.camp.z);
   }
@@ -168,5 +170,9 @@ export function updateCamp(dt) {
   if (!flame) return;
   const k = performance.now() / 1000;
   flame.scale.set(1 + Math.sin(k * 13) * 0.12, 1 + Math.sin(k * 9) * 0.2, 1 + Math.cos(k * 11) * 0.12);
-  fireLight.intensity = 2.4 + Math.sin(k * 17) * 0.4 + Math.sin(k * 7) * 0.3;
+  flame2.scale.set(1 + Math.sin(k * 15 + 1) * 0.18, 1 + Math.sin(k * 12 + 2) * 0.28, 1 + Math.cos(k * 14) * 0.18); flame.rotation.y += dt * 2; flame2.rotation.y -= dt * 3;
+  // la luz tiembla de forma irregular y cambia un poco de color, como un fuego de verdad
+  const f = Math.sin(k * 17) * 0.4 + Math.sin(k * 7.3) * 0.3 + Math.sin(k * 31) * 0.2 + (Math.random() - 0.5) * 0.25;
+  fireLight.intensity = 2.6 + f; fireLight.color.setHSL(0.065 + f * 0.012, 1, 0.58); fireLight.distance = 18 + f * 1.5;
+  emberT -= dt; if (emberT <= 0) { emberT = 0.12 + Math.random() * 0.3; ember(G.camp.x, fireY + 0.9, G.camp.z); }
 }

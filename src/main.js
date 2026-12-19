@@ -13,6 +13,8 @@ import { rebuildCamp, updateCamp } from './crafting.js';
 import { initUI, updateHud, toast, openPause, sheetOpen } from './ui.js';
 import { save, loadSave, loadLook, saveLook } from './save.js';
 import { BIOMES, biome } from './biomes.js';
+import { FXU } from './toon.js';
+import { renderScene } from './fx.js';
 
 const $ = s => document.querySelector(s);
 const canvas = $('#game');
@@ -20,6 +22,8 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPrefere
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.1, 160);
 Object.assign(G, { renderer, scene, camera });
 try { G.quality = localStorage.getItem('tdm3d-quality') || (matchMedia('(pointer:coarse)').matches ? 'low' : 'high'); } catch (e) { G.quality = 'high'; }
+// Líneas de cómic en toda la pantalla: activadas en ordenador, apagadas en tabletas y móviles (se cambian en Pausa)
+try { const v = localStorage.getItem('tdm3d-ink'); G.ink = v ? v === '1' : !matchMedia('(pointer:coarse)').matches; } catch (e) { G.ink = false; }
 
 function applyQuality() {
   renderer.shadowMap.enabled = G.quality === 'high'; renderer.shadowMap.type = THREE.PCFShadowMap; // sombras de borde nítido, a juego con el dibujo
@@ -176,6 +180,7 @@ let last = performance.now(), saveT = 20, worldT = 0, menuA = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!G.paused || G.mode !== 'play') FXU.time.value += dt;
   if (G.mode === 'play') {
     if (took('menu') && !sheetOpen()) openPause();
     if (!G.paused) {
@@ -190,7 +195,7 @@ function frame(now) {
     menuA += dt * 0.05; const x = STATION_POS.x + Math.cos(menuA) * 26, z = STATION_POS.z + Math.sin(menuA) * 26;
     camera.position.set(x, heightAt(x, z) + 9, z); camera.lookAt(STATION_POS.x, heightAt(STATION_POS.x, STATION_POS.z) + 2, STATION_POS.z);
   }
-  if (worldSeed !== null) { if (!G.paused || G.mode !== 'play') updateNpcs(dt); renderer.render(scene, camera); }
+  if (worldSeed !== null) { if (!G.paused || G.mode !== 'play') updateNpcs(dt); renderScene(renderer, scene, camera); }
 }
 
 /* ---------------- Inicio ---------------- */

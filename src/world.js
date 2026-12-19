@@ -7,7 +7,8 @@ import { BIOMES, BIOME_ORDER, COINS } from './biomes.js';
 import { G } from './state.js';
 import { mat, buildHumanoid, animHumanoid } from './models.js';
 import { WANTED } from './lore.js';
-import { toonMat, addOutline, instancedOutline, OUTLINE, makeBlob } from './toon.js';
+import { toonMat, addOutline, instancedOutline, OUTLINE, makeBlob, windMat } from './toon.js';
+import { makeWater } from './fx.js';
 
 const STEP = 2, N = WORLD.SIZE / STEP; // 130 celdas
 let seed = 1, heights = null, B = BIOMES.jungla, oases = [];
@@ -206,15 +207,18 @@ function tagColor(tag, col, r, h) {
   return true;
 }
 
+// Cuánto mece el viento cada planta (0 = nada). Las que no aparecen aquí son árboles: 1.
+const FLEX = { roca: 0, obsidiana: 0, cristal: 0, estalagmita: 0, cactus: 0, setaGigante: 0, hongo: 0, gigante: 0.4, helecho: 5, hierbaAlta: 6, juncos: 5, musgo: 2, matorral: 3, bayas: 3, venenosa: 3, banano: 1.6, palmera: 1.3, sauce: 1.4 };
 function placeVegetation(scene) {
   const r = mulberry32(seed * 7 + 3);
   const col = new THREE.Color();
   for (const [name, k] of Object.entries(kinds)) {
     k.n = B.veg[name] || 0;
     if (!k.n) { k.meshes = []; continue; }
+    const flex = FLEX[name] ?? 1;
     k.meshes = k.parts.map(([geo, m]) => {
-      const im = new THREE.InstancedMesh(geo, m, k.n); im.castShadow = !k.noOutline; im.receiveShadow = true; im.frustumCulled = false; scene.add(im);
-      if (!k.noOutline) { im.userData.outline = instancedOutline(im, name === 'gigante' ? OUTLINE.fine * 1.4 : OUTLINE.fine); scene.add(im.userData.outline); }
+      const im = new THREE.InstancedMesh(geo, flex ? windMat(m, flex) : m, k.n); im.castShadow = !k.noOutline; im.receiveShadow = true; im.frustumCulled = false; scene.add(im);
+      if (!k.noOutline) { im.userData.outline = instancedOutline(im, name === 'gigante' ? OUTLINE.fine * 1.4 : OUTLINE.fine, flex); scene.add(im.userData.outline); }
       return im;
     });
     let placed = 0, tries = 0;
@@ -304,8 +308,8 @@ function buildTerrain(scene) {
   const terrain = new THREE.Mesh(ng, toonMat(undefined, { vertexColors: true, flatShading: false }));
   terrain.receiveShadow = true; scene.add(terrain);
   waterTex = cartoonWaterTexture();
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(WORLD.SIZE, WORLD.SIZE, 1, 1).rotateX(-Math.PI / 2),
-    toonMat(undefined, { color: '#ffffff', map: waterTex, transparent: true, opacity: 0.9, flatShading: false }));
+  waterTex.repeat.set(1, 1); waterTex.magFilter = THREE.LinearFilter;
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(WORLD.SIZE, WORLD.SIZE, 1, 1).rotateX(-Math.PI / 2), makeWater(waterTex, heights, R, WORLD.SIZE, WORLD.WATER_Y));
   water.position.y = WORLD.WATER_Y; scene.add(water);
   // minimapa
   minimapCanvas = document.createElement('canvas'); minimapCanvas.width = minimapCanvas.height = R;
@@ -518,7 +522,6 @@ export function destroyObject(o, regrow = 200) { if (o.alive && o.kind !== 'soli
 // Los personajes de la estación se animan en cada fotograma (el resto del mundo, cada medio segundo)
 export function updateNpcs(dt) { npcIdle(merchant, dt); npcIdle(sheriff, dt); npcIdle(rosa, dt); }
 export function updateWorld(dt) {
-  if (waterTex) { const k = performance.now() / 1000; waterTex.offset.set(k * 0.012, Math.sin(k * 0.3) * 0.02); }
   for (const o of objects) {
     if (o.regrow > 0 && (!o.alive || o.empty)) {
       o.regrow -= dt;

@@ -30,6 +30,44 @@ export const TOON_RAMP = ramp;
   for (const inc of ['#include <opaque_fragment>', '#include <output_fragment>']) if (T.fragmentShader.includes(inc)) { T.fragmentShader = T.fragmentShader.replace(inc, RIM + inc); break; }
 }
 
+// 3) bruma: además de la niebla del fondo, una neblina suave tiñe lo que está a media distancia (da profundidad).
+//    No se aplica en las Cuevas (allí la niebla empieza muy cerca).
+{
+  const C = THREE.ShaderChunk, a = 'float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );';
+  if (C.fog_fragment.includes(a)) C.fog_fragment = C.fog_fragment.replace(a,
+    'float fogFactor = max( smoothstep( fogNear, fogFar, vFogDepth ), 0.3 * step( 9.0, fogNear ) * smoothstep( fogNear * 0.25, fogFar * 0.55, vFogDepth ) );');
+}
+
+// Viento: las plantas se mecen (más cuanto más alta es la pieza). FXU.wind sube con la lluvia y las tormentas.
+export const FXU = { time: { value: 0 }, wind: { value: 0.7 } };
+const WIND_GLSL = /* glsl */`
+uniform float tdmTime; uniform float tdmWind; uniform float tdmFlex;
+vec3 tdmSway( vec3 wp, float h ) {
+  float gust = 0.55 + 0.45 * sin( tdmTime * 0.4 + wp.x * 0.05 + wp.z * 0.035 );
+  float ph = tdmTime * 1.7 + wp.x * 0.33 + wp.z * 0.27;
+  float s = ( sin( ph ) + 0.45 * sin( ph * 2.3 + 1.7 ) ) * gust * tdmWind * tdmFlex * ( 0.022 * h + 0.0035 * h * h );
+  return vec3( s, 0.0, s * 0.6 );
+}`;
+const windCache = new Map();
+// Copia de un material toon cuyas piezas se mecen con el viento (flex = cuánto se dobla)
+export function windMat(m, flex) {
+  const key = m.uuid + ':' + flex; if (windCache.has(key)) return windCache.get(key);
+  const c = m.clone(), fu = { value: flex };
+  c.onBeforeCompile = sh => {
+    sh.uniforms.tdmTime = FXU.time; sh.uniforms.tdmWind = FXU.wind; sh.uniforms.tdmFlex = fu;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + WIND_GLSL).replace('#include <project_vertex>', /* glsl */`
+      vec4 mvPosition = vec4( transformed, 1.0 );
+      #ifdef USE_INSTANCING
+        mvPosition = instanceMatrix * mvPosition;
+      #endif
+      mvPosition.xyz += tdmSway( mvPosition.xyz, transformed.y );
+      mvPosition = modelViewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;`);
+  };
+  c.customProgramCacheKey = () => 'tdm-wind';
+  windCache.set(key, c); return c;
+}
+
 const tmp = new THREE.Color();
 // Material toon con colores algo más vivos
 export function toonMat(color, extra = {}) {
@@ -48,10 +86,16 @@ attribute vec3 oNormal;
 uniform float thickness;
 #include <common>
 #include <fog_pars_vertex>
+#ifdef TDM_WIND
+${WIND_GLSL}
+#endif
 void main() {
   vec3 p = position; vec3 n = oNormal;
   #ifdef USE_INSTANCING
     p = (instanceMatrix * vec4(p, 1.0)).xyz; n = mat3(instanceMatrix) * n;
+  #endif
+  #ifdef TDM_WIND
+    p += tdmSway( p, position.y );
   #endif
   vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
   vec3 vn = normalize(normalMatrix * n);
@@ -65,17 +109,20 @@ uniform vec3 color; uniform float opacity;
 #include <fog_pars_fragment>
 void main() {
   gl_FragColor = vec4(color, opacity);
+  #include <colorspace_fragment>
   #include <fog_fragment>
 }`;
 
 const shared = new Map();
-export function outlineMat(thickness, own = false) {
-  if (!own && shared.has(thickness)) return shared.get(thickness);
+export function outlineMat(thickness, own = false, flex = 0) {
+  const key = thickness + ':' + flex;
+  if (!own && shared.has(key)) return shared.get(key);
   const m = new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { thickness: { value: thickness }, color: { value: INK.clone() }, opacity: { value: 1 } }]),
     vertexShader: VS, fragmentShader: FS, side: THREE.BackSide, fog: true,
   });
-  if (!own) shared.set(thickness, m);
+  if (flex) { m.defines = { TDM_WIND: '' }; m.uniforms.tdmTime = FXU.time; m.uniforms.tdmWind = FXU.wind; m.uniforms.tdmFlex = { value: flex }; }
+  if (!own) shared.set(key, m);
   return m;
 }
 
@@ -116,9 +163,9 @@ export function addOutline(root, thickness = OUTLINE.thick, own = false) {
 }
 
 // Contorno para vegetación instanciada (comparte las posiciones de cada copia)
-export function instancedOutline(im, thickness = OUTLINE.fine) {
+export function instancedOutline(im, thickness = OUTLINE.fine, flex = 0) {
   prepGeo(im.geometry);
-  const ol = new THREE.InstancedMesh(im.geometry, outlineMat(thickness), im.instanceMatrix.count);
+  const ol = new THREE.InstancedMesh(im.geometry, outlineMat(thickness, false, flex), im.instanceMatrix.count);
   ol.instanceMatrix = im.instanceMatrix; ol.frustumCulled = im.frustumCulled; ol.castShadow = false;
   return ol;
 }

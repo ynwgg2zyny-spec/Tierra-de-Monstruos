@@ -45,6 +45,7 @@ export function initUI(opts) {
     if (a === 'sell') sell(+v);
     if (a === 'quit') { closeSheet(); save(); onQuit(); return; }
     if (a === 'quality') { onQuality(); }
+    if (a === 'ink') { G.ink = !G.ink; try { localStorage.setItem('tdm3d-ink', G.ink ? '1' : '0'); } catch (e) { } }
     if (a === 'resume') return closeSheet();
     refresh();
   });
@@ -283,6 +284,7 @@ export function openPause() { openSheet(pause); }
 function pause() {
   return head('Pausa', `${G.P.name} · ${CLASSES[G.P.cls].n} · Día ${G.day}`) + `<div class="sh-body">
     ${row('Calidad gráfica', `Ahora: ${G.quality === 'low' ? 'rendimiento (sin sombras)' : 'alta (con sombras)'}`, '<button class="btn" data-a="quality">Cambiar</button>')}
+    ${row('Líneas de cómic', `Ahora: ${G.ink ? 'activadas' : 'apagadas'} · dibuja contornos también por dentro; puede ir más lento`, '<button class="btn" data-a="ink">Cambiar</button>')}
     <div class="sec">Controles</div>
     <p class="note"><b>Mover:</b> joystick en la mitad izquierda · <b>Cámara:</b> arrastra en la mitad derecha<br>
     <b>Atacar:</b> toca; mantén para golpe cargado · <b>Rodar:</b> esquiva con invulnerabilidad<br>

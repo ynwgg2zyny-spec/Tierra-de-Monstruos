@@ -205,7 +205,8 @@ export function updatePlayer(dt) {
   flash(m, R.hurtT > 0 ? R.hurtT * 3 : (R.charge > 0.45 ? 0.25 + Math.sin(performance.now() / 60) * 0.15 : 0), R.charge > 0.45 && R.hurtT <= 0 ? 0xffc040 : 0xff3b2a);
   // antorcha
   const dark = !!biome().dark, tOn = P.items.antorcha && (isNight() || G.weather.rain > 0.5 || dark);
-  torch.intensity = tOn ? (dark ? 3.2 : 2.2) + Math.sin(performance.now() / 90) * 0.3 : 0; torch.distance = dark ? 22 : 16;
+  const tk = performance.now() / 1000, tf = Math.sin(tk * 11) * 0.3 + Math.sin(tk * 23.7) * 0.18 + Math.sin(tk * 5.1) * 0.15; // llama que tiembla
+  torch.intensity = tOn ? (dark ? 3.2 : 2.2) + tf : 0; torch.distance = (dark ? 22 : 16) + tf * 1.5; torch.color.setHSL(0.07 + tf * 0.012, 1, 0.62);
   torch.position.set(P.x + Math.sin(P.yaw) * 0.4, P.y + 2, P.z + Math.cos(P.yaw) * 0.4);
   updateCamera(dt);
 }

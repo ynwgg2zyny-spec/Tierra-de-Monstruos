@@ -25,6 +25,11 @@ export function damageEnemy(e, dmg, from, opts = {}) {
   if (opts.poison) { e.poison = Math.max(e.poison || 0, opts.poison); floatText({ x: e.x, y: (e.y || 0) + (e.h || 1.4) + 0.6, z: e.z }, 'Envenenado', 'good'); }
   floatText({ x: e.x, y: (e.y || 0) + (e.h || 1.4), z: e.z }, String(dmg), opts.heavy ? 'crit' : 'dmg');
   burst({ x: e.x, y: (e.y || 0) + 1, z: e.z }, '#b0232a', opts.heavy ? 10 : 5);
+  if (!opts.quiet) { // destello hacia la cámara, para que no quede tapado por el enemigo
+    const c = G.camera.position, hy = (e.y || 0) + Math.min(1.6, (e.h || 1.4) * 0.6), dx = c.x - e.x, dz = c.z - e.z, dl = Math.hypot(dx, dz) || 1, o = (e.r || 0.5) + 0.2;
+    hitFlash({ x: e.x + dx / dl * o, y: hy, z: e.z + dz / dl * o }, (opts.heavy ? 1.25 : 0.7) * Math.min(1.8, 0.8 + (e.r || 0.5) * 0.4), opts.heavy ? '#ffe9a0' : '#ffffff');
+    if (opts.heavy) burst({ x: e.x, y: hy, z: e.z }, '#ffd870', 4);
+  }
 }
 
 export function hurtPlayer(dmg, from, opts = {}) {
@@ -82,6 +87,7 @@ let flashLight = null;
 export function muzzleFx(p, dir, size = 1) {
   burst({ x: p.x + dir.x * 0.3, y: p.y, z: p.z + dir.z * 0.3 }, '#ffd36a', Math.round(3 * size));
   smoke(p, Math.round(3 * size));
+  hitFlash({ x: p.x + dir.x * 0.45, y: p.y + (dir.y || 0) * 0.45, z: p.z + dir.z * 0.45 }, 0.42 * size, '#ffe07a');
   if (!flashLight) { flashLight = new THREE.PointLight(0xffc060, 0, 9, 2); G.scene.add(flashLight); }
   flashLight.position.set(p.x, p.y, p.z); flashLight.intensity = 6 * size;
 }
@@ -162,6 +168,22 @@ export function shockwave(x, z, dmg, speed = 9, maxR = 16) {
 }
 
 /* ---------------- Partículas ---------------- */
+// Destello de cómic: una estrella de picos que salta un instante donde cae el golpe
+let starGeo = null;
+export function hitFlash(p, size = 0.8, color = '#ffffff') {
+  if (!starGeo) { const s = new THREE.Shape(); for (let i = 0; i < 16; i++) { const a = i / 16 * 6.2832, r = i % 2 ? 0.36 : 1; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); } starGeo = new THREE.ShapeGeometry(s); }
+  const me = new THREE.Mesh(starGeo, new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+  me.position.set(p.x, p.y, p.z); me.quaternion.copy(G.camera.quaternion); me.rotateZ(rnd(0, 6.28)); me.renderOrder = 6; me.scale.setScalar(size * 0.35); G.scene.add(me);
+  parts.push({ me, star: size, t: 0.17, t0: 0.17, vx: 0, vy: 0, vz: 0 });
+}
+// Chispa que sube de una hoguera
+export function ember(x, y, z) {
+  if (parts.length > 170) return;
+  if (!partGeo) partGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+  let m = partMats.get('ember'); if (!m) { m = new THREE.MeshBasicMaterial({ color: 0xffb040 }); partMats.set('ember', m); }
+  const me = new THREE.Mesh(partGeo, m); me.position.set(x + rnd(-0.2, 0.2), y, z + rnd(-0.2, 0.2)); me.scale.setScalar(rnd(0.3, 0.55)); G.scene.add(me);
+  parts.push({ me, vx: rnd(-0.4, 0.4), vy: rnd(1.2, 2.2), vz: rnd(-0.4, 0.4), t: rnd(0.7, 1.4), ember: true });
+}
 export function burst(p, color, n = 6) {
   if (!partGeo) partGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
   let m = partMats.get(color); if (!m) { m = new THREE.MeshBasicMaterial({ color }); partMats.set(color, m); }
@@ -252,7 +274,13 @@ export function updateCombat(dt) {
     if (w.r >= w.maxR) { G.scene.remove(w.m); waves.splice(i, 1); }
   }
   for (let i = parts.length - 1; i >= 0; i--) {
-    const p = parts[i]; p.t -= dt; p.vy -= (p.smoke ? -0.5 : 14) * dt;
+    const p = parts[i]; p.t -= dt;
+    if (p.star) { // estrella de golpe: crece de golpe y se desvanece
+      const k = 1 - Math.max(0, p.t) / p.t0; p.me.scale.setScalar(p.star * (0.35 + 0.75 * Math.sqrt(k))); p.me.material.opacity = k < 0.45 ? 1 : (1 - k) / 0.55;
+      if (p.t <= 0) { G.scene.remove(p.me); p.me.material.dispose(); parts.splice(i, 1); }
+      continue;
+    }
+    p.vy -= (p.smoke ? -0.5 : p.ember ? -0.4 : 14) * dt;
     if (p.smoke) p.me.scale.multiplyScalar(1 + dt * 0.8);
     p.me.position.x += p.vx * dt; p.me.position.y += p.vy * dt; p.me.position.z += p.vz * dt; p.me.rotation.x += dt * 8;
     if (p.t <= 0) { G.scene.remove(p.me); parts.splice(i, 1); }

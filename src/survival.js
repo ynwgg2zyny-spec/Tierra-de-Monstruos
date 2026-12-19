@@ -1,30 +1,51 @@
 // Supervivencia: día/noche, lluvia, temperatura, hambre, sed, estados, comer y beber
 import * as THREE from 'three';
 import { G, isNight } from './state.js';
-import { DAY_LEN, CLASSES } from './data.js';
+import { DAY_LEN, CLASSES, WORLD } from './data.js';
 import { biome } from './biomes.js';
 import { waterDepth } from './world.js';
-import { hurtPlayer, floatText, playerDied } from './combat.js';
+import { hurtPlayer, floatText, playerDied, dust } from './combat.js';
+import { FXU } from './toon.js';
+import { initAmbient, updateAmbient, WATER } from './fx.js';
 import { toast } from './ui.js';
 import { clamp, lerp, rnd } from './noise.js';
 
 let sun, hemi, rain, rainPos, fogDay = new THREE.Color('#9cc7b4'), fogNight = new THREE.Color('#0d1622'), fogDusk = new THREE.Color('#d98a5a'), fogRain = new THREE.Color('#5d6f6a');
 const tmpC = new THREE.Color();
-let dome, clouds, sunDisc, moonDisc;
+let dome, clouds, sunDisc, moonDisc, stars, sunGlow, breathT = 0;
+const glowCol = new THREE.Color('#ff9a52'), duskTop = new THREE.Color('#7a5aa8'), waterNight = new THREE.Color(0.1, 0.15, 0.3), WHITE = new THREE.Color(1, 1, 1), sunV = new THREE.Vector3();
 const skyDay = new THREE.Color('#7cc4f5'), skyNight = new THREE.Color('#0d1a3a'), skyRain = new THREE.Color('#56676c'), skyTop = new THREE.Color();
 const cloudDay = new THREE.Color('#ffffff'), cloudDusk = new THREE.Color('#ffc2a8'), cloudNight = new THREE.Color('#26334d');
 
 // Cielo de dibujo animado: degradado, sol/luna redondos y nubes planas
 function buildCartoonSky(scene) {
   dome = new THREE.Mesh(new THREE.SphereGeometry(140, 24, 12), new THREE.ShaderMaterial({
-    uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() } },
-    vertexShader: 'varying float vY; void main(){ vY = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying float vY; void main(){ float t = smoothstep(-0.02, 0.3, vY); gl_FragColor = vec4(mix(horizon, top, t), 1.0); }',
+    uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, glowCol: { value: glowCol }, duskTop: { value: duskTop }, glowDir: { value: new THREE.Vector2(1, 0) }, glow: { value: 0 } },
+    vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    // degradado + resplandor naranja hacia donde sale o se pone el sol y tono violeta en lo alto
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 glowCol; uniform vec3 duskTop; uniform vec2 glowDir; uniform float glow; varying vec3 vD;
+      void main(){ float t = smoothstep(-0.02, 0.3, vD.y); vec3 c = mix(horizon, top, t);
+        float az = max(dot(normalize(vD.xz + 0.0001), glowDir), 0.0);
+        c = mix(c, duskTop, glow * 0.45 * smoothstep(0.08, 0.7, vD.y));
+        c = mix(c, glowCol, glow * (0.25 + 0.75 * az * az) * (1.0 - smoothstep(0.0, 0.5, vD.y)));
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
     side: THREE.BackSide, depthWrite: false, fog: false,
   }));
   dome.renderOrder = -2; dome.frustumCulled = false; scene.add(dome);
   const disc = (r, c) => { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 24), new THREE.MeshBasicMaterial({ color: c, fog: false, depthWrite: false })); m.renderOrder = -1; m.frustumCulled = false; scene.add(m); return m; };
   sunDisc = disc(7, '#fff6c8'); moonDisc = disc(4.5, '#e8eefc');
+  // cráteres de la luna
+  for (const [x, y, r] of [[-1.3, 1.2, 1.1], [1.5, -0.4, 0.8], [-0.4, -1.9, 0.6], [0.9, 2.1, 0.5]]) { const c = new THREE.Mesh(new THREE.CircleGeometry(r, 14), new THREE.MeshBasicMaterial({ color: '#c3cde6', fog: false, depthWrite: false })); c.position.set(x, y, 0.2); c.renderOrder = -0.5; c.frustumCulled = false; moonDisc.add(c); }
+  // halo del sol
+  { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,240,190,0.9)'); gr.addColorStop(0.35, 'rgba(255,220,150,0.35)'); gr.addColorStop(1, 'rgba(255,200,120,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    sunGlow = new THREE.Mesh(new THREE.PlaneGeometry(52, 52), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, blending: THREE.AdditiveBlending, fog: false, depthWrite: false })); sunGlow.frustumCulled = false; scene.add(sunGlow); }
+  // estrellas
+  { const N = 260, pos = new Float32Array(N * 3); for (let i = 0; i < N; i++) { const a = rnd(0, 6.283), y = rnd(0.06, 1), r = Math.sqrt(1 - y * y); pos.set([Math.cos(a) * r * 132, y * 132, Math.sin(a) * r * 132], i * 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    stars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false })); stars.frustumCulled = false; scene.add(stars); }
   clouds = new THREE.Group(); clouds.renderOrder = -1;
   const cm = new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false, depthWrite: false }), puff = new THREE.IcosahedronGeometry(1, 1);
   for (let i = 0; i < 16; i++) {
@@ -60,7 +81,11 @@ export function initSky(scene) {
   rain = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: wx.sand ? 0xe0c080 : wx.snow ? 0xffffff : 0xbfd8e6, transparent: true, opacity: 0.5 }));
   rain.frustumCulled = false; scene.add(rain);
   rain.userData.fall = wx.sand ? 6 : wx.snow ? 5 : 26; rain.userData.side = wx.sand ? 22 : wx.snow ? 1.5 : 0;
-  if (B.dark) { clouds.visible = false; sunDisc.visible = moonDisc.visible = false; }
+  if (B.dark) { clouds.visible = false; sunDisc.visible = moonDisc.visible = false; stars.visible = sunGlow.visible = false; }
+  // niebla baja sobre el agua en los Lagos
+  const spots = [];
+  if (B.terrain === 'lagos') for (let i = 0; i < 400 && spots.length < 18; i++) { const x = rnd(-105, 105), z = rnd(-105, 105); if (waterDepth(x, z) > 0.5) spots.push({ x, y: WORLD.WATER_Y, z }); }
+  initAmbient(scene, spots);
 }
 
 function updateSky(dt) {
@@ -71,7 +96,10 @@ function updateSky(dt) {
     G.scene.fog.color.copy(fogDay); G.scene.background.copy(fogDay);
     G.scene.fog.near = torch ? 8 : 3; G.scene.fog.far = torch ? 46 : 20;
     dome.position.copy(G.camera.position); dome.material.uniforms.horizon.value.copy(fogDay); dome.material.uniforms.top.value.copy(skyDay);
-    rain.visible = false; return;
+    rain.visible = false;
+    WATER.sky.value.copy(fogDay); WATER.light.value.setRGB(0.5, 0.55, 0.75); WATER.glint.value = 0; FXU.wind.value = 0.25;
+    updateAmbient(dt, { mode: 'dust', py: P.y, wind: 0, mist: 0 });
+    return;
   }
   const ang = (t - 0.25) * Math.PI * 2; // 0 al amanecer, PI/2 al mediodía
   const elev = Math.sin(ang), day = clamp(elev * 3 + 0.3, 0, 1);
@@ -90,6 +118,21 @@ function updateSky(dt) {
   dome.material.uniforms.top.value.copy(skyTop);
   const sd = new THREE.Vector3(Math.cos(ang), Math.sin(ang), 0.4).normalize();
   sunDisc.position.copy(cp).addScaledVector(sd, 125); sunDisc.lookAt(cp); sunDisc.visible = sd.y > -0.1 && w.rain < 0.6;
+  // amanecer y atardecer: resplandor, halo del sol y estrellas
+  const glow = clamp(dusk / 0.6, 0, 1) * clamp(day + 0.45, 0, 1) * (1 - w.rain * 0.85), du = dome.material.uniforms;
+  du.glow.value = glow; du.glowDir.value.set(Math.cos(ang), 0.4).normalize();
+  sunDisc.material.color.set('#fff6c8').lerp(glowCol, glow * 0.6);
+  sunGlow.position.copy(cp).addScaledVector(sd, 124); sunGlow.lookAt(cp); sunGlow.visible = sunDisc.visible; sunGlow.material.opacity = 0.55 + glow * 0.45;
+  stars.position.copy(cp); stars.rotation.y += dt * 0.002; stars.material.opacity = clamp(1 - day * 2.2, 0, 1) * (1 - w.rain); stars.visible = stars.material.opacity > 0.02;
+  // agua: refleja el color del cielo y brilla con el sol; viento más fuerte con mal tiempo
+  WATER.sky.value.copy(tmpC).lerp(glowCol, glow * 0.45); WATER.light.value.copy(waterNight).lerp(WHITE, day).multiplyScalar(1 - w.rain * 0.3);
+  WATER.sun.value.copy(sunV.copy(sd).multiplyScalar(sd.y > 0 ? 1 : -1)); WATER.glint.value = (sd.y > 0 ? day : 0.3) * (1 - w.rain);
+  const wx = B.weather || {}; FXU.wind.value = 0.7 + w.rain * (wx.sand ? 1.4 : 0.9);
+  // motas de ambiente según el territorio y la hora
+  const T = B.terrain, night = day < 0.25, mode = T === 'desierto' ? 'sand' : T === 'montanas' ? 'snow' : w.rain > 0.4 ? null : night && (T === 'jungla' || T === 'lagos') ? 'firefly' : T === 'jungla' && day > 0.6 ? 'leaf' : null;
+  updateAmbient(dt, { mode, py: P.y, wind: FXU.wind.value, mist: clamp(1 - Math.abs(t - 0.27) / 0.09, 0, 1) * (1 - w.rain) });
+  // vaho al respirar cuando hace frío
+  if (P.temp < 42 && G.camMode === 'third') { breathT -= dt; if (breathT <= 0) { breathT = 2.6; dust(P.x + Math.sin(P.yaw) * 0.4, P.y + 1.5, P.z + Math.cos(P.yaw) * 0.4, 2, '#ffffff', 0.45); } }
   moonDisc.position.copy(cp).addScaledVector(sd, -125); moonDisc.lookAt(cp); moonDisc.visible = sd.y < 0.1 && w.rain < 0.6;
   clouds.position.set(cp.x, 0, cp.z); clouds.rotation.y += dt * 0.004;
   clouds.userData.mat.color.copy(cloudNight).lerp(cloudDay, day).lerp(cloudDusk, dusk * day).lerp(tmpC, w.rain * 0.6);
