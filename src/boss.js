@@ -4,7 +4,8 @@ import { G } from './state.js';
 import { ARENA_POS, RES } from './data.js';
 import { BOSSES, biome, nextBiome, BIOMES } from './biomes.js';
 import { buildGorilla, buildMummy, buildLakeMonster, buildBatBoss, flash } from './models.js';
-import { heightAt, collide, nearby, destroyObject, isTree, ARENA_POND } from './world.js';
+import { heightAt, collide, nearby, destroyObject, isTree, ARENA_POND, placeBlob } from './world.js';
+import { makeBlob } from './toon.js';
 import { hurtPlayer, telegraph, removeTele, shockwave, spawnRock, burst, floatText, dotTick } from './combat.js';
 import { summonMonkeys } from './creatures.js';
 import { addMoney, coinLabel } from './player.js';
@@ -26,6 +27,7 @@ class Boss {
     this.id = biome().boss; this.cfg = BOSSES[this.id];
     this.model = buildBossModel(this.id); this.model.group.scale.setScalar(this.cfg.scale); G.scene.add(this.model.group);
     this.r = this.cfg.r; this.h = this.cfg.h; this.maxHp = this.cfg.hp; this.name = this.cfg.n;
+    this.blob = makeBlob(this.r * 1.35); this.blob.visible = false; G.scene.add(this.blob);
     this.reset();
     if (G.defeated) this.setDefeated();
   }
@@ -35,7 +37,7 @@ class Boss {
     this.y = heightAt(this.x, this.z);
   }
   setDefeated() {
-    flash(this.model, 0); this.dead = true; this.active = false;
+    flash(this.model, 0); this.dead = true; this.active = false; this.blob.visible = false;
     if (this.cfg.still) { this.model.group.visible = false; return; } // el Monstruo del Lago se hunde
     this.model.group.position.set(this.x, this.y - 0.6, this.z); this.model.group.rotation.z = Math.PI / 2;
   }
@@ -62,7 +64,7 @@ class Boss {
     }
   }
   die() {
-    this.dead = true; this.active = false; this.hp = 0; G.defeated = true; removeTele(this.tele); flash(this.model, 0);
+    this.dead = true; this.active = false; this.hp = 0; this.blob.visible = false; G.defeated = true; removeTele(this.tele); flash(this.model, 0);
     for (const c of G.creatures) if (c.summoned) c.remove = true;
     const P = G.P, tr = this.cfg.trophy; addMoney(60); P.inv[tr] = (P.inv[tr] || 0) + 1; P.inv.piel += 4; P.inv.carne += 6;
     burst({ x: this.x, y: this.y + 3, z: this.z }, '#4fbf7a', 40); G.shake = 0.8;
@@ -239,6 +241,7 @@ class Boss {
     const m = this.model, g = m.group, cfg = this.cfg, now = performance.now() / 1000, P = G.P;
     if (m.lake) this.emerge = (this.emerge || 0) + ((state === 'sleep' ? 0 : 1) - (this.emerge || 0)) * Math.min(1, dt * 1.5); // sale del agua al despertar
     g.position.set(this.x, this.y + (this.jumpY || 0) + (this.hover || 0) + (m.lake ? lerp(-10, -0.3, this.emerge) : 0), this.z); g.rotation.y = this.yaw;
+    placeBlob(this.blob, this.x, this.z, (this.jumpY || 0) + (this.hover || 0), !m.lake || this.emerge > 0.5);
     if (!this.ap) { m._bx0 = m.body.rotation.x; m._by0 = m.body.position.y; this.ap = { aLx: 0.3, aRx: 0.3, aLz: 0, aRz: 0, eL: 0, eR: 0, bx: m._bx0, bY: 0, bz: 0, by: 0, hx: 0, hy: 0, lL: 0, lR: 0, nk: 0 }; }
     const B0 = m._bx0, mv = move ? 1 : 0, wk = this.walk * 1.2, s = Math.sin(wk) * mv, br = Math.sin(now * 1.7), t = this.t;
     // postura base: respira en reposo; al andar balancea brazos, hombros y cadera
@@ -300,5 +303,5 @@ class Boss {
   }
 }
 
-export function initBoss() { if (G.boss) { G.scene.remove(G.boss.model.group); removeTele(G.boss.tele); } G.boss = new Boss(); }
+export function initBoss() { if (G.boss) { G.scene.remove(G.boss.model.group); G.scene.remove(G.boss.blob); removeTele(G.boss.tele); } G.boss = new Boss(); }
 export function updateBoss(dt) { if (G.boss) G.boss.update(dt); }

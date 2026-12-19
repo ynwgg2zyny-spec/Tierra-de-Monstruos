@@ -3,7 +3,8 @@ import { G, isNight } from './state.js';
 import { CREATURES, STATION_POS, ARENA_POS } from './data.js';
 import { biome } from './biomes.js';
 import { buildCat, buildMonkey, buildQuad, buildBug, buildSnake, buildBat, buildFrog, animCreature, flash, buildHumanoid, animHumanoid, setWeapon } from './models.js';
-import { heightAt, collide, isWater, isWall } from './world.js';
+import { heightAt, collide, isWater, isWall, placeBlob } from './world.js';
+import { makeBlob } from './toon.js';
 import { addMoney, coinLabel } from './player.js';
 import { hurtPlayer, floatText, telegraph, removeTele, dotTick, spawnBullet, muzzleFx } from './combat.js';
 import { toast } from './ui.js';
@@ -22,6 +23,7 @@ class Creature {
     if (this.def.stealth) { for (const m of this.model.mats) m.transparent = true; this.model.outline.transparent = true; }
     this.model.group.position.set(x, this.y, z); // que no aparezca un instante en el centro del mapa
     G.scene.add(this.model.group);
+    this.blob = makeBlob(this.r * 1.1 + 0.12); this.blob.visible = false; G.scene.add(this.blob);
   }
   get name() { return this.def.n; }
   hurt(dmg, from, opts) {
@@ -50,6 +52,7 @@ class Creature {
     if (this.dead) {
       // cae de lado con un pequeño rebote, encoge las patas y luego se hunde
       this.deadT -= dt; const k = 1.2 - this.deadT, x = Math.min(1, k / 0.5) - 1;
+      placeBlob(this.blob, this.x, this.z, 0, k < 0.75);
       if (k > 0.75) m.group.position.y -= dt * 0.7;
       m.hurt = 0;
       if (this.human) { m.deadK = Math.max(0.01, k / 0.55); animHumanoid(m, this.walk, 0, -1, false, 0); } // el forajido se desploma de espaldas
@@ -176,6 +179,7 @@ class Creature {
     // aspecto
     m.group.position.set(this.x, this.y + (pose === 'leap' && !this.fly ? Math.sin((0.45 - this.t) / 0.45 * Math.PI) * 1.2 : 0), this.z);
     m.group.rotation.y = this.yaw;
+    placeBlob(this.blob, this.x, this.z, this.fly ? this.y - heightAt(this.x, this.z) : 0, this.alpha > 0.5);
     m.hurt = this.flashT;
     if (this.human) {
       this.atkT = (this.atkT || 0) - dt;
@@ -191,7 +195,7 @@ class Creature {
       m.outline.uniforms.opacity.value = this.alpha * this.alpha; m.outline.visible = this.alpha > 0.25;
     }
   }
-  dispose() { G.scene.remove(this.model.group); removeTele(this.tele); }
+  dispose() { G.scene.remove(this.model.group); G.scene.remove(this.blob); removeTele(this.tele); }
 }
 
 // Forajido del Cañón Rojo: pañuelo rojo en la cara, sombrero y revólver

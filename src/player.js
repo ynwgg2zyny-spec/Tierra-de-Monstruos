@@ -5,8 +5,9 @@ import { input, took, keyLook } from './input.js';
 import { CLASSES, WEAPONS, STATION_POS, WORLD, ARMORS, WEAPON_LVL, RES, TROPHIES, GUNS } from './data.js';
 import { biome, COINS, coinName } from './biomes.js';
 import { buildHumanoid, setWeapon, setArmor, animHumanoid, flash } from './models.js';
-import { heightAt, floorAt, SWIM_DEPTH, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName, sheriff, rosa, notePos } from './world.js';
-import { enemies, damageEnemy, spawnArrow, spawnBullet, spawnTnt, muzzleFx, burst, floatText, shockwaveFx, playerDied } from './combat.js';
+import { makeBlob } from './toon.js';
+import { heightAt, floorAt, SWIM_DEPTH, placeBlob, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName, sheriff, rosa, notePos } from './world.js';
+import { enemies, damageEnemy, spawnArrow, spawnBullet, spawnTnt, muzzleFx, burst, floatText, shockwaveFx, playerDied, finishDeath, dust } from './combat.js';
 import { alertNoise } from './creatures.js';
 import { toast, openStation, openCamp, openBag, openSheriff, openNote, openRosa, sendTelegram } from './ui.js';
 import { drink, eatBest, drinkAny } from './survival.js';
@@ -42,7 +43,10 @@ const armorSt = () => (G.P.armor ? ARMORS[G.P.armor].st : 1); // energía extra 
 export const R = { model: null, iframes: 0, roll: 0, rollX: 0, rollZ: 0, atk: null, charge: 0, cd: 0, lock: null, walk: 0, stDelay: 0,
   harvCd: 0, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, hurtT: 0, ctx: null, moveX: 0, moveZ: 0, speed: 0,
   air: false, vy: 0, plunge: false, reloadT: 0, reloadDur: 1, reloadGun: null, aimT: 0, autoReload: 0,
-  comboN: 0, comboT: 0, tnt: null, swim: false, dirF: 1, dirS: 0 };
+  comboN: 0, comboT: 0, tnt: null, swim: false, dirF: 1, dirS: 0, dead: 0, gest: null, dustT: 0, atkHeld: false, pressShot: false, blob: null };
+const DUST = { jungla: '#b7a585', desierto: '#e3cc94', montanas: '#eef2f5', lagos: '#a89a78', cuevas: '#6a6478' };
+const dustCol = () => DUST[biome().terrain] || DUST.jungla;
+function gesture(k, dur) { if (!R.atk && R.roll <= 0 && !R.air) R.gest = { k, t: 0, dur }; }
 
 export function spawnPlayerModel() {
   const P = G.P;
@@ -67,7 +71,8 @@ export function spawnPlayerModel() {
   R.model = buildHumanoid({ skin: P.skin, outfit: P.outfit, hat: CLASSES[P.cls].hat, headwear: 'cowboy', felt: CLASSES[P.cls].felt, vest: '#5a3a26', bandana: 'neck', holster: true });
   G.scene.add(R.model.group); setWeapon(R.model, P.weapon, weaponLvl(P.weapon)); setArmor(R.model, P.armor);
   if (!torch) { torch = new THREE.PointLight(0xffa040, 0, 16, 1.6); G.scene.add(torch); }
-  Object.assign(R, { iframes: 0, roll: 0, atk: null, charge: 0, cd: 0, lock: null, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, air: false, vy: 0, plunge: false, reloadT: 0, aimT: 0, autoReload: 0, comboN: 0, comboT: 0, tnt: null, swim: false });
+  Object.assign(R, { iframes: 0, roll: 0, atk: null, charge: 0, cd: 0, lock: null, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, air: false, vy: 0, plunge: false, reloadT: 0, aimT: 0, autoReload: 0, comboN: 0, comboT: 0, tnt: null, swim: false, dead: 0, gest: null });
+  if (!R.blob) { R.blob = makeBlob(0.5); G.scene.add(R.blob); }
   cam.yaw = Math.PI; // mira hacia +z al empezar
 }
 
@@ -77,6 +82,18 @@ function camVectors() {
 
 export function updatePlayer(dt) {
   const P = G.P, m = R.model, cl = C();
+  if (R.dead > 0) { // derrotado: cae al suelo y, un momento después, despierta en el campamento
+    const d0 = R.dead; R.dead -= dt; R.iframes = 1;
+    if (d0 >= 0.75 && R.dead < 0.75) { const f = document.getElementById('fade'); if (f) { f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); } } // la pantalla se oscurece antes de despertar input.lookX = input.lookY = 0; R.air = false; R.roll = 0; R.gest = null;
+    P.y = Math.max(floorAt(P.x, P.z), P.y - 12 * dt);
+    m.group.position.set(P.x, P.y, P.z); m.group.visible = G.camMode === 'third';
+    m.hurt = 0; m.swim = false; m.reload = -1; m.gest = null; m.deadK = Math.max(0.01, (1.6 - R.dead) / 0.6);
+    animHumanoid(m, R.walk, 0, -1, false, 0); flash(m, 0);
+    placeBlob(R.blob, P.x, P.z, 0, G.camMode === 'third'); updateCamera(dt);
+    if (R.dead <= 0) { R.dead = 0; m.deadK = 0; input.taps.clear(); finishDeath(); }
+    return;
+  }
+  if (R.gest) { R.gest.t += dt; if (R.gest.t >= R.gest.dur || R.atk || R.roll > 0 || R.air) R.gest = null; }
   keyLook(dt);
   // cámara (arrastre)
   cam.yaw -= input.lookX * 0.0065;
@@ -128,9 +145,11 @@ export function updatePlayer(dt) {
   }
   if (R.air) {
     R.vy -= (R.plunge ? 60 : 22) * dt; P.y += R.vy * dt;
-    if (P.y <= ground) { P.y = ground; R.air = false; R.vy = 0; if (R.plunge) landPlunge(); }
+    if (P.y <= ground) { P.y = ground; R.air = false; R.vy = 0; if (deep < 0.1) dust(P.x, P.y, P.z, 4, dustCol(), 0.8); if (R.plunge) landPlunge(); }
   } else P.y = ground;
   R.speed = R.roll > 0 ? 1 : Math.min(1, ml);
+  // polvo de los pies al correr y al rodar
+  if (!R.air && deep < 0.1 && (R.roll > 0 || ml > 0.75)) { R.dustT -= dt; if (R.dustT <= 0) { R.dustT = R.roll > 0 ? 0.07 : 0.24; dust(P.x - Math.sin(P.yaw) * 0.25, P.y, P.z - Math.cos(P.yaw) * 0.25, 1, dustCol(), R.roll > 0 ? 0.7 : 0.5); } }
   // dirección del paso respecto a donde mira (para andar de lado o hacia atrás al fijar un enemigo)
   if (ml > 0.05 && R.roll <= 0) { const ma = Math.atan2(mx, mz) - P.yaw; R.dirF = Math.cos(ma); R.dirS = Math.sin(ma); } else { R.dirF = 1; R.dirS = 0; }
   if (ml > 0.05) R.walk += dt * spd * 1.6 * Math.max(0.5, Math.min(1, ml));
@@ -153,7 +172,10 @@ export function updatePlayer(dt) {
   // ataque: mantener = cargar, soltar = golpear
   const wNow = WEAPONS[P.weapon];
   if (input.atk && R.roll <= 0 && !R.air && !wNow.gun && !wNow.throw) R.charge += dt; // las armas de fuego no se cargan
-  if (took('atkUp')) { startAttack(); R.charge = 0; }
+  // las armas de fuego disparan al pulsar, sin esperar a soltar el botón
+  if (wNow.gun && input.atk && !R.atkHeld) { startAttack(); R.pressShot = true; }
+  R.atkHeld = input.atk;
+  if (took('atkUp')) { if (!wNow.gun || !R.pressShot) startAttack(); R.pressShot = false; R.charge = 0; }
   if (R.atk) updateAttack(dt);
 
   // acción (recoger, beber, abrir)
@@ -163,8 +185,8 @@ export function updatePlayer(dt) {
   if (took('weapon')) cycleWeapon();
   if (took('cam')) { G.camMode = G.camMode === 'third' ? 'first' : 'third'; toast(G.camMode === 'first' ? 'Vista en 1ª persona' : 'Vista en 3ª persona'); }
   if (took('bag')) openBag();
-  if (took('eat')) eatBest();
-  if (took('drink')) drinkAny();
+  if (took('eat')) { const h0 = P.hunger, t0 = P.thirst; eatBest(); if (P.hunger > h0) gesture('eat', 0.85); else if (P.thirst > t0) gesture('drink', 0.9); }
+  if (took('drink')) { const t0 = P.thirst; drinkAny(); if (P.thirst > t0) gesture('drink', 0.9); }
   if (took('ammo')) { if (WEAPONS[P.weapon].gun) startReload(true); else cycleAmmo(); }
   updateGuns(dt);
 
@@ -173,6 +195,9 @@ export function updatePlayer(dt) {
   m.group.visible = G.camMode === 'third';
   const isGun = WEAPONS[P.weapon].gun;
   const atkP = R.plunge ? 0.38 : R.atk ? R.atk.t / R.atk.dur : isGun ? (R.aimT > 0 ? 0.99 : -1) : (input.atk && R.charge > 0.1 ? 0.35 : -1);
+  m.gest = R.gest ? R.gest.k : null; m.gestP = R.gest ? R.gest.t / R.gest.dur : -1;
+  placeBlob(R.blob, P.x, P.z, P.y - heightAt(P.x, P.z), G.camMode === 'third' && !R.swim);
+  if (!R.air && R.blob.visible) { R.blob.position.y = Math.max(P.y, WORLD.WATER_Y) + 0.06; R.blob.scale.setScalar(R.blob.userData.r); } // sobre el andén o un puente, la sombra va a los pies
   m.hurt = R.hurtT; m.swim = R.swim; m.dirF = R.dirF; m.dirS = R.dirS; if (R.atk) m.atkVar = R.atk.v || 0;
   m.reload = R.reloadT > 0 ? 1 - R.reloadT / R.reloadDur : -1;
   if (m.holsterGun) m.holsterGun.visible = P.weapons.includes('revolver') && P.weapon !== 'revolver';
@@ -387,7 +412,7 @@ function doAction() {
   if (c.type === 'rosa') { input.act = false; openRosa(); return; }
   if (c.type === 'note') { input.act = false; openNote(); return; }
   if (c.type === 'water') {
-    input.act = false; drink(); R.harvCd = 0.6;
+    input.act = false; { const t0 = P.thirst, w0 = P.water; drink(); if (P.thirst > t0 || P.water > w0) gesture('kneel', 1.1); } R.harvCd = 0.6;
     if (P.inv.botella > 0) { const n = P.inv.botella; P.inv.botella = 0; P.inv.botellaAgua += n; toast(`Llenas ${n} botella${n > 1 ? 's' : ''} de agua.`, 'good'); }
     return;
   }
@@ -450,6 +475,6 @@ export function respawn() {
   const lost = Math.floor(money() * 0.3);
   P.x = at.x + 1.5; P.z = at.z + 1.5; P.hp = P.maxHp * 0.6; P.hunger = Math.max(P.hunger, 50); P.thirst = Math.max(P.thirst, 50);
   P.temp = 50; P.status.veneno = P.status.sangrado = 0; addMoney(-lost); P.stamina = 100;
-  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; R.reloadT = 0; R.tnt = null; R.charge = 0; R.comboT = 0; P.y = floorAt(P.x, P.z);
+  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; R.reloadT = 0; R.dead = 0; R.gest = null; R.iframes = 1.5; R.tnt = null; R.charge = 0; R.comboT = 0; P.y = floorAt(P.x, P.z);
   toast(`Has caído… Despiertas en ${G.camp ? 'tu campamento' : 'la estación'}${lost ? ` y has perdido ${lost} de ${coinLabel()}` : ''}.`, 'bad', 5);
 }

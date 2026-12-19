@@ -524,6 +524,13 @@ export function animHumanoid(m, a, sp, atk, heavy, roll, air = 0) {
     P.sx = lerp(P.sx, 0.6, tuck); P.uLX = lerp(P.uLX, -0.9, tuck); P.uRX = lerp(P.uRX, -0.9, tuck);
     P.eL = lerp(P.eL, -1.6, tuck); P.eR = lerp(P.eR, -1.6, tuck); P.hx = lerp(P.hx, 0.4, tuck);
   }
+  // --- gestos (m.gest, m.gestP 0..1): comer o beber llevando la mano a la boca; 'kneel' = agacharse a beber en el río ---
+  if (m.gest && m.gestP >= 0 && m.gestP < 1) {
+    const p = m.gestP, w = smooth(Math.min(1, p / 0.22)) * smooth(Math.min(1, (1 - p) / 0.25)), nib = Math.sin(p * 30) * 0.06;
+    const A = { ...P, uLX: -1.25 + nib, eL: -2.05, uLZ: 0.3, wL: 0, hx: m.gest === 'eat' ? 0.18 + nib : -0.4, hy: -0.1 };
+    if (m.gest === 'kneel') Object.assign(A, { by: P.by - 0.45, sx: 0.55, hx: 0.1, lL: -1.15, kL: 1.75, lR: 0.35, kR: 1.6, nR: 0.5, uLX: -1.0 + nib, eL: -1.7, uRX: -0.3, eR: -0.6 });
+    for (const k in P) P[k] = lerp(P[k], A[k], w);
+  }
   // --- caer derrotado (m.deadK: 0..1): las rodillas ceden y cae de espaldas con los brazos abiertos ---
   if (m.deadK > 0) {
     const dk = Math.min(1, m.deadK), d = smooth(dk), fl = Math.sin(dk * Math.PI);

@@ -95,6 +95,11 @@ function prepGeo(geo) {
   geo.setAttribute('oNormal', new THREE.BufferAttribute(out, 3));
 }
 
+// Sombra redonda bajo los personajes, para el modo sin sombras (tabletas y móviles): así no parecen flotar
+const blobGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2);
+const blobMat = new THREE.MeshBasicMaterial({ color: 0x14101c, transparent: true, opacity: 0.32, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+export function makeBlob(r) { const m = new THREE.Mesh(blobGeo, blobMat); m.scale.setScalar(r); m.userData.r = r; m.renderOrder = 1; m.raycast = () => {}; return m; }
+
 // Añade contorno a todas las piezas toon de un modelo. Devuelve el material usado.
 export function addOutline(root, thickness = OUTLINE.thick, own = false) {
   const om = outlineMat(thickness, own), list = [];

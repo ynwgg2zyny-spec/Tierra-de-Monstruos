@@ -29,6 +29,7 @@ export function damageEnemy(e, dmg, from, opts = {}) {
 
 export function hurtPlayer(dmg, from, opts = {}) {
   const P = G.P;
+  if (R.dead > 0) return false; // ya ha caído
   if (R.iframes > 0) { if (R.roll > 0 && !opts.silent) floatText({ x: P.x, y: P.y + 2, z: P.z }, '¡Esquivado!', 'good'); return false; }
   dmg *= P.cls === 'superviviente' ? 0.85 : 1;
   if (P.armor) dmg *= 1 - ARMORS[P.armor].def;
@@ -44,7 +45,12 @@ export function hurtPlayer(dmg, from, opts = {}) {
   if (P.hp <= 0) playerDied();
   return true;
 }
+// Al quedarse sin vida el protagonista cae al suelo; un momento después despierta en el campamento (finishDeath)
 export function playerDied() {
+  if (R.dead > 0) return;
+  R.dead = 1.6; G.P.hp = 0; R.atk = null; R.lock = null; G.shake = Math.max(G.shake, 0.5);
+}
+export function finishDeath() {
   for (const c of G.creatures) if (Math.hypot(c.x - G.P.x, c.z - G.P.z) < 30) c.remove = true;
   if (G.boss) G.boss.reset();
   clearCombat(); respawn();
@@ -79,14 +85,16 @@ export function muzzleFx(p, dir, size = 1) {
   if (!flashLight) { flashLight = new THREE.PointLight(0xffc060, 0, 9, 2); G.scene.add(flashLight); }
   flashLight.position.set(p.x, p.y, p.z); flashLight.intensity = 6 * size;
 }
-function smoke(p, n, spread = 0.3, col = '#d8d2c6') {
+function smoke(p, n, spread = 0.3, col = '#d8d2c6', sz = 1) {
   if (!partGeo) partGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
   let m = partMats.get('smoke' + col); if (!m) { m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.7 }); partMats.set('smoke' + col, m); }
   for (let i = 0; i < n && parts.length < 180; i++) {
-    const me = new THREE.Mesh(partGeo, m); me.position.set(p.x + rnd(-spread, spread), p.y + rnd(-spread, spread), p.z + rnd(-spread, spread)); me.scale.setScalar(rnd(1.5, 3)); G.scene.add(me);
+    const me = new THREE.Mesh(partGeo, m); me.position.set(p.x + rnd(-spread, spread), p.y + rnd(-spread, spread), p.z + rnd(-spread, spread)); me.scale.setScalar(rnd(1.5, 3) * sz); G.scene.add(me);
     parts.push({ me, vx: rnd(-0.6, 0.6), vy: rnd(0.6, 1.6), vz: rnd(-0.6, 0.6), t: rnd(0.6, 1.1), smoke: true });
   }
 }
+// Polvo que levantan los pies al correr, rodar y aterrizar
+export function dust(x, y, z, n, col, sz = 0.6) { smoke({ x, y: y + 0.12, z }, n, 0.16, col, sz); }
 // Dinamita: vuela en parábola, chisporrotea en el suelo (con aviso rojo) y explota
 const tntGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.32, 6), tntMat = toonMat('#c4342a');
 export function spawnTnt(from, tx, tz, dmg) {

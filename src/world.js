@@ -7,7 +7,7 @@ import { BIOMES, BIOME_ORDER, COINS } from './biomes.js';
 import { G } from './state.js';
 import { mat, buildHumanoid, animHumanoid } from './models.js';
 import { WANTED } from './lore.js';
-import { toonMat, addOutline, instancedOutline, OUTLINE } from './toon.js';
+import { toonMat, addOutline, instancedOutline, OUTLINE, makeBlob } from './toon.js';
 
 const STEP = 2, N = WORLD.SIZE / STEP; // 130 celdas
 let seed = 1, heights = null, B = BIOMES.jungla, oases = [];
@@ -417,9 +417,16 @@ function buildNote(scene) {
   const paper = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.03), mat('#f2e6c4', { emissive: 0x806a30, emissiveIntensity: 0.35 })); paper.position.set(0, 1.2, 0.11); g.add(paper);
   addOutline(g, OUTLINE.fine); scene.add(g); solid(nx, nz, 0.3);
 }
+// Coloca la sombra redonda en el suelo bajo un personaje (lift = altura a la que está; cuanto más alto, más pequeña)
+export function placeBlob(b, x, z, lift = 0, show = true) {
+  b.visible = show && G.quality !== 'high'; if (!b.visible) return;
+  b.position.set(x, Math.max(heightAt(x, z), WORLD.WATER_Y) + 0.06, z); b.scale.setScalar(b.userData.r * Math.max(0.45, 1 - lift * 0.12));
+}
 // Los personajes miran al jugador cuando se acerca
 function npcIdle(n, dt) {
   if (!n) return;
+  if (!n.blob) { n.blob = makeBlob(0.5); n.blob.position.y = 0.04; n.group.add(n.blob); }
+  n.blob.visible = G.quality !== 'high';
   const P = G.P, gp = n.group.position;
   if (P) {
     const d = Math.hypot(P.x - gp.x, P.z - gp.z);
