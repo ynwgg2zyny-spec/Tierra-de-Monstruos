@@ -16,6 +16,7 @@ import { BIOMES, biome } from './biomes.js';
 import { FXU } from './toon.js';
 import { renderScene } from './fx.js';
 import { initAuth, claimKey, canHost } from './auth.js';
+import { initSound, updateSound } from './sound.js';
 import { Net, hostGame, joinGame, updateNet, leaveGame, announceTravel } from './net.js';
 
 const $ = s => document.querySelector(s);
@@ -112,14 +113,31 @@ function begin() {
 Net.onJoin = n => toast(`${n} se ha unido a la partida.`, 'good', 5);
 Net.onLeave = n => toast(`${n} ha salido de la partida.`, '', 5);
 let netTravel = false;
+// Espera a que la pantalla esté encendida y el juego a la vista (no sirve de nada reconectar con el dispositivo dormido)
+const awake = () => new Promise(ok => { if (!document.hidden) return ok(); const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); ok(); } }; document.addEventListener('visibilitychange', f); });
+// En grupo, que la pantalla no se apague sola aunque el jugador esté quieto: al bloquearse el iPad se corta la conexión
+let wake = null, wakeBusy = false;
+async function keepAwake() {
+  const want = NET.on && G.mode === 'play' && !document.hidden && navigator.wakeLock;
+  if (!want) { if (wake && !document.hidden) { wake.release().catch(() => { }); wake = null; } return; }
+  if (wake && !wake.released || wakeBusy) return;
+  wakeBusy = true; try { wake = await navigator.wakeLock.request('screen'); } catch (e) { wake = null; } wakeBusy = false;
+}
+// El invitado recuerda dónde estaba en la sala, para reaparecer allí y no en la estación
+const POS = 'tdm3d-lastpos';
+function savePos() { if (!G.guest || G.mode !== 'play' || R.dead > 0) return; const P = G.P; try { localStorage.setItem(POS, JSON.stringify({ name: P.name, seed: G.seed, biome: G.biome, x: P.x, y: P.y, z: P.z, code: Net.code, at: Date.now() })); } catch (e) { } }
+function lastPos() { try { const p = JSON.parse(localStorage.getItem(POS) || 'null'); return p && Date.now() - p.at < 6 * 3600e3 ? p : null; } catch (e) { return null; } }
+setInterval(() => { keepAwake(); savePos(); }, 3000);
+addEventListener('pointerup', () => keepAwake(), { passive: true }); // algunos navegadores solo lo permiten justo después de tocar
+document.addEventListener('visibilitychange', () => { if (document.hidden) { savePos(); if (G.mode === 'play') save(); } else keepAwake(); });
 const rejoinSoon = code => { try { sessionStorage.setItem('tdm3d-join', code); } catch (e) { } setTimeout(() => location.reload(), 1800); };
 Net.onTravel = () => { if (netTravel) return; netTravel = true; save(); toast('El tren sale hacia otro territorio…', 'good', 4); rejoinSoon(Net.code); };
 Net.onLost = () => {
   if (netTravel || G.mode !== 'play') return;
   const code = Net.code; toast('Se ha cortado la conexión con la sala. Intentando volver…', 'bad', 6);
-  joinGame(code, { name: G.P.name, cls: G.P.cls, skin: G.P.skin, outfit: G.P.outfit }, 20).then(w => {
+  awake().then(() => joinGame(code, { name: G.P.name, cls: G.P.cls, skin: G.P.skin, outfit: G.P.outfit }, 90)).then(w => {
     if (w.seed !== G.seed || w.biome !== G.biome) { netTravel = true; save(); rejoinSoon(code); } else toast('Conexión recuperada.', 'good');
-  }).catch(() => { toast('No se ha podido volver a la sala. Quien la creó puede haber salido.', 'bad', 9); save(); quitToMenu(); });
+  }).catch(e => { if (G.mode !== 'play' || !G.guest || (e && e.type === 'left')) return; toast('No se ha podido volver a la sala. Quien la creó puede haber salido.', 'bad', 9); save(); quitToMenu(); });
 };
 // Unirse a la sala de otro jugador: se carga su mapa y se entra con el personaje propio
 async function startGuest(code) {
@@ -134,6 +152,7 @@ async function startGuest(code) {
   const P = mine ? mine.P : newPlayer(G.look, { x: 0, z: 0 });
   G.soloPos = mine ? { x: P.x, y: P.y, z: P.z } : { x: STATION_POS.x + 2, y: 0, z: STATION_POS.z + 6 }; // su sitio en su propia partida no se toca
   P.x = STATION_POS.x + 2 + Net.id * 1.3; P.z = STATION_POS.z + 6; P.y = 0; if (!(P.hp > 0)) P.hp = P.maxHp * 0.6;
+  const lp = lastPos(); if (lp && lp.name === P.name && lp.seed === w.seed && lp.biome === w.biome) { P.x = lp.x; P.y = lp.y; P.z = lp.z; } // vuelve a donde estaba
   Object.assign(G, { P, guest: true, camps: {}, bosses: w.bosses || {}, rails: w.rails || {}, time: w.time, day: w.day, weather: w.weather, stats: (s && s.stats) || { gathered: 0, visited: false, kills: 0 }, lore: Object.assign({ tele: [], notes: {}, bounty: {}, sheriff: false, talk: 0 }, (s && s.lore) || {}), camMode: (s && s.camMode) || 'third' });
   G.camp = w.camp || null; G.defeated = !!w.defeated; // el campamento es el del grupo
   begin();
@@ -231,6 +250,7 @@ function initMenu() {
   // partida en grupo
   $('#btnHost').addEventListener('click', () => { try { sessionStorage.setItem('tdm3d-host', '1'); } catch (e) { } startContinue(); });
   const goJoin = () => { const c = $('#codeIn').value.toUpperCase().replace(/[^A-Z]/g, ''); if (c.length !== 4) { $('#netMsg').textContent = 'Escribe las 4 letras del código de sala.'; return; } try { sessionStorage.setItem('tdm3d-join', c); } catch (e) { } location.reload(); };
+  { const lp = lastPos(); if (lp && lp.code && !canHost()) $('#codeIn').value = lp.code; } // el código de la última sala, por si hay que volver
   $('#codeIn').addEventListener('paste', async e => { const t = (e.clipboardData || { getData: () => '' }).getData('text'); if (t.trim().length < 40) return; e.preventDefault(); authMsg(await claimKey(t) ? 'new' : 'bad'); });
   $('#btnJoin').addEventListener('click', goJoin); $('#codeIn').addEventListener('keydown', e => { if (e.key === 'Enter') goJoin(); });
   refreshMenu();
@@ -256,11 +276,11 @@ function tick(now) {
     menuA += dt * 0.05; const x = STATION_POS.x + Math.cos(menuA) * 26, z = STATION_POS.z + Math.sin(menuA) * 26;
     camera.position.set(x, heightAt(x, z) + 9, z); camera.lookAt(STATION_POS.x, heightAt(STATION_POS.x, STATION_POS.z) + 2, STATION_POS.z);
   }
-  if (worldSeed !== null) { if (!G.paused || G.mode !== 'play') updateNpcs(dt); updateNet(dt); renderScene(renderer, scene, camera); }
+  if (worldSeed !== null) { if (!G.paused || G.mode !== 'play') updateNpcs(dt); updateNet(dt); updateSound(dt); renderScene(renderer, scene, camera); }
 }
 
 /* ---------------- Inicio ---------------- */
-const auth = await initAuth(); initInput(canvas); initMenu(); authMsg(auth);
+const auth = await initAuth(); initInput(canvas); initMenu(); initSound(); authMsg(auth);
 initUI({ onQuit: quitToMenu, onTravel: travelTo, onQuality: () => { G.quality = G.quality === 'high' ? 'low' : 'high'; try { localStorage.setItem('tdm3d-quality', G.quality); } catch (e) { } applyQuality(); } });
 resize();
 // mundo de fondo para el menú (o partida nueva tras recargar)

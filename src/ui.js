@@ -11,6 +11,7 @@ import { minimapCanvas, refreshBoard } from './world.js';
 import { WANTED, TELEGRAMS, NOTES, BARNEY_HI, BARNEY_LORE, SHERIFF, ROSA } from './lore.js';
 import { getTigerHomes } from './creatures.js';
 import { save } from './save.js';
+import { soundLevel, nextSoundLevel } from './sound.js';
 import { resetInput } from './input.js';
 
 const $ = s => document.querySelector(s);
@@ -47,6 +48,7 @@ export function initUI(opts) {
     if (a === 'quit') { closeSheet(); save(); onQuit(); return; }
     if (a === 'quality') { onQuality(); }
     if (a === 'ink') { G.ink = !G.ink; try { localStorage.setItem('tdm3d-ink', G.ink ? '1' : '0'); } catch (e) { } }
+    if (a === 'sound') nextSoundLevel();
     if (a === 'resume') return closeSheet();
     if (a === 'give') return openSheet(give);
     if (a === 'pause') return openSheet(pause);
@@ -299,6 +301,7 @@ function pause() {
   return head('Pausa', `${G.P.name} · ${CLASSES[G.P.cls].n} · Día ${G.day}`) + `<div class="sh-body">
     ${Net.role ? row('Partida en grupo', `Código de sala: <b>${Net.code}</b> · ${Net.count} ${Net.count === 1 ? 'jugador' : 'jugadores'}${Net.role === 'host' ? ' · tú has creado la sala' : ''}`, '') : ''}
     ${row('Calidad gráfica', `Ahora: ${G.quality === 'low' ? 'rendimiento (sin sombras)' : 'alta (con sombras)'}`, '<button class="btn" data-a="quality">Cambiar</button>')}
+    ${row('Sonido ambiental', `Ahora: ${soundLevel()}`, '<button class="btn" data-a="sound">Cambiar</button>')}
     ${row('Líneas de cómic', `Ahora: ${G.ink ? 'activadas' : 'apagadas'} · dibuja contornos también por dentro; puede ir más lento`, '<button class="btn" data-a="ink">Cambiar</button>')}
     ${row('Dinero y recursos', 'Añade a tu personaje lo que quieras, si quieres', '<button class="btn" data-a="give">Añadir</button>')}
     <div class="sec">Controles</div>

@@ -30,6 +30,20 @@ NET.send = (m, except) => { if (NET.guest) { if (hostConn && hostConn.open) host
 NET.sendTo = (id, m) => { const c = conns.get(id); if (c && c.conn.open) c.conn.send(m); };
 NET.players = () => targets;
 let targets = [];
+// Identifica a este dispositivo durante la sesión: si vuelve a entrar tras un corte, el anfitrión retira su conexión anterior
+let uid = String(Math.random()).slice(2); try { uid = sessionStorage.getItem('tdm3d-uid') || uid; sessionStorage.setItem('tdm3d-uid', uid); } catch (e) { }
+let joinN = 0, lastHost = 0, lastBeat = 0;
+// Latido cada 2 s (sigue aunque la pestaña esté en segundo plano): detecta cortes que el navegador no avisa
+setInterval(() => {
+  const now = Date.now(), woke = now - lastBeat > 6000; lastBeat = now; if (!Net.role) return;
+  if (woke) { lastHost = now; for (const c of conns.values()) c.seen = now; } // este dispositivo ha estado dormido: se da un margen a los demás
+  if (Net.role === 'guest') {
+    if (hostConn && hostConn.open) { hostConn.send({ t: 'k' }); if (now - lastHost > 12000) hostConn.close(); }
+  } else {
+    if (peer && peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch (e) { }
+    for (const c of [...conns.values()]) { if (now - c.seen > 30000) c.conn.close(); else if (c.conn.open) c.conn.send({ t: 'k' }); }
+  }
+}, 2000);
 const r2 = n => Math.round(n * 100) / 100;
 
 // Mi estado, en una lista corta que se envía unas 12 veces por segundo
@@ -122,11 +136,14 @@ export async function hostGame(code = null) {
 }
 function onGuest(conn) {
   conn.on('open', () => {
-    if (conns.size >= MAX - 1) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 500); return; }
-    const id = nextId++; conn.tdmId = id; conns.set(id, { conn, info: null, s: null });
+    const id = nextId++; conn.tdmId = id; conns.set(id, { conn, info: null, s: null, seen: Date.now() });
     conn.on('data', async m => {
-      const c = conns.get(id); if (!c || !m) return;
-      if (m.t === 'me') { if (c.info) return; const sig = await signRoom(Net.code, m.nonce, conn.peer); if (!conns.has(id)) return; c.info = m.info; conn.send({ t: 'hello', id, world: world(), sig }); sendRoster(); for (const k in NET.h) if (k.startsWith('join')) NET.h[k](id); Net.onJoin && Net.onJoin(m.info.name); }
+      const c = conns.get(id); if (!c || !m) return; c.seen = Date.now();
+      if (m.t === 'me') {
+        if (c.info) return;
+        for (const [oid, oc] of conns) if (oid !== id && oc.info && m.uid && oc.uid === m.uid) { conns.delete(oid); oc.conn.close(); } // el mismo dispositivo, que vuelve tras un corte
+        if ([...conns.values()].filter(x => x.info).length >= MAX - 1) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 500); return; }
+        c.uid = m.uid; const sig = await signRoom(Net.code, m.nonce, conn.peer); if (!conns.has(id)) return; c.info = m.info; conn.send({ t: 'hello', id, world: world(), sig }); sendRoster(); for (const k in NET.h) if (k.startsWith('join')) NET.h[k](id); Net.onJoin && Net.onJoin(m.info.name); }
       else if (m.t === 's') { c.s = m.s; const o = others.get(id); if (o) o.s = m.s; }
       else if (NET.h[m.t]) NET.h[m.t](m, id);
     });
@@ -146,8 +163,9 @@ export function announceTravel() { for (const c of conns.values()) if (c.conn.op
 // Se conecta a una sala. Devuelve el mundo del anfitrión ({seed, biome, time...}). Reintenta unos segundos.
 export async function joinGame(code, info, seconds = 25) {
   const Peer = await lib(); code = code.toUpperCase().trim();
-  const until = performance.now() + seconds * 1000; let last = null;
+  const until = performance.now() + seconds * 1000, me = ++joinN; let last = null;
   while (performance.now() < until) {
+    if (me !== joinN) throw Object.assign(new Error('left'), { type: 'left' }); // ha salido al menú mientras se reconectaba
     try {
       const hello = await new Promise((ok, bad) => {
         const p = new Peer(), nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); let done = false, wait = null;
@@ -156,14 +174,14 @@ export async function joinGame(code, info, seconds = 25) {
         p.on('error', fail);
         p.on('open', () => {
           const conn = p.connect(PREFIX + code, { reliable: true, serialization: 'json' });
-          conn.on('open', () => conn.send({ t: 'me', info, nonce }));
+          conn.on('open', () => conn.send({ t: 'me', info, nonce, uid }));
           conn.on('data', async m => {
-            if (!m) return;
+            if (!m) return; lastHost = Date.now();
             if (wait) { wait.push(m); return; } // hasta comprobar la sala y cargar el mapa, los mensajes esperan
             if (m.t === 'full') return fail(Object.assign(new Error('full'), { type: 'full' }));
             if (m.t === 'hello' && !done) {
               wait = []; if (!await checkRoom(code, nonce, p.id, m.sig)) return fail(Object.assign(new Error('auth'), { type: 'auth' }));
-              if (done) return; done = true; clearTimeout(t); peer = p; hostConn = conn; setRole('guest'); Net.code = code; Net.id = m.id; ok(m.world);
+              if (me !== joinN) return fail(new Error('left')); if (done) return; done = true; clearTimeout(t); const old = peer; peer = p; hostConn = conn; if (old) try { old.destroy(); } catch (e) { } setRole('guest'); Net.code = code; Net.id = m.id; ok(m.world);
               setTimeout(() => { const l = wait; wait = null; for (const x of l) onHostMsg(x); }, 0);
             } else if (done) onHostMsg(m);
           });
@@ -204,6 +222,7 @@ export function updateNet(dt) {
 }
 // Salir de la sala (al volver al menú)
 export function leaveGame() {
+  joinN++;
   clearOthers(); const p = peer; peer = null; hostConn = null; conns = new Map(); setRole(null); Net.code = null; Net.count = 1;
   const chip = document.getElementById('netChip'); if (chip) chip.hidden = true;
   if (p) try { p.destroy(); } catch (e) { }
