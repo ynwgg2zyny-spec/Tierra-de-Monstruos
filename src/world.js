@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fbm, hash, mulberry32, lerp, smooth, clamp } from './noise.js';
 import { WORLD, STATION_POS, ARENA_POS } from './data.js';
 import { BIOMES, BIOME_ORDER, COINS } from './biomes.js';
-import { G } from './state.js';
+import { G, NET } from './state.js';
 import { mat, buildHumanoid, animHumanoid } from './models.js';
 import { WANTED } from './lore.js';
 import { toonMat, addOutline, instancedOutline, OUTLINE, makeBlob, windMat } from './toon.js';
@@ -446,7 +446,7 @@ export function blastObjects(x, z, rad) {
   for (const o of nearby(x, z, rad)) {
     if (!o.alive || o.kind === 'solid' || Math.hypot(o.x - x, o.z - z) > rad) continue;
     const k = kinds[o.kind]; if (!k || (k.give !== 'piedra' && k.give !== 'obsidiana')) continue;
-    o.alive = false; o.regrow = 240; setObjVisible(o, false); out.push(k.give);
+    o.alive = false; o.regrow = 240; setObjVisible(o, false); out.push(k.give); tell(o, 0);
   }
   return out;
 }
@@ -515,17 +515,29 @@ export function hitObject(o, tools) {
   if (o.hp > 0) return { partial: true };
   if (k.keep) { o.empty = true; setObjVisible(o, 'empty'); }
   else { o.alive = false; setObjVisible(o, false); }
-  o.regrow = k.regrow || (k.give === 'piedra' || k.give === 'obsidiana' ? 240 : 180);
+  o.regrow = k.regrow || (k.give === 'piedra' || k.give === 'obsidiana' ? 240 : 180); tell(o, k.keep ? 2 : 0);
   return { give: k.give, poison: !!k.poison, kind: o.kind };
 }
-export function destroyObject(o, regrow = 200) { if (o.alive && o.kind !== 'solid') { o.alive = false; o.regrow = regrow; setObjVisible(o, false); } }
+export function destroyObject(o, regrow = 200) { if (o.alive && o.kind !== 'solid') { o.alive = false; o.regrow = regrow; setObjVisible(o, false); tell(o, 0, regrow); } }
+// Partida en grupo: los árboles talados, rocas picadas y plantas recogidas son los mismos para todos.
+// s: 0 = quitado, 1 = vuelve a crecer, 2 = sin fruto. El anfitrión lleva la cuenta de cuándo vuelve a crecer cada cosa.
+function tell(o, s, r) { if (NET.on) NET.send({ t: 'obj', i: objects.indexOf(o), s, r }); }
+function setObj(i, s, r) {
+  const o = objects[i]; if (!o) return; const k = kinds[o.kind] || {};
+  if (s === 1) { o.alive = true; o.empty = false; o.hp = o.maxHp; setObjVisible(o, true); return; }
+  if (s === 2) { o.empty = true; setObjVisible(o, 'empty'); } else { o.alive = false; setObjVisible(o, false); }
+  o.regrow = r || k.regrow || (k.give === 'piedra' || k.give === 'obsidiana' ? 240 : 180);
+}
+NET.h.obj = (m, from) => { setObj(m.i, m.s, m.r); if (NET.host) NET.send(m, from); };
+NET.h.objs = m => { if (NET.guest) for (const [i, s] of m.l) setObj(i, s); };
+NET.h.joinWorld = id => { const l = []; objects.forEach((o, i) => { if (!o.alive) l.push([i, 0]); else if (o.empty) l.push([i, 2]); }); NET.sendTo(id, { t: 'objs', l }); };
 // Los personajes de la estación se animan en cada fotograma (el resto del mundo, cada medio segundo)
 export function updateNpcs(dt) { npcIdle(merchant, dt); npcIdle(sheriff, dt); npcIdle(rosa, dt); }
 export function updateWorld(dt) {
   for (const o of objects) {
-    if (o.regrow > 0 && (!o.alive || o.empty)) {
+    if (o.regrow > 0 && (!o.alive || o.empty) && !NET.guest) {
       o.regrow -= dt;
-      if (o.regrow <= 0) { o.alive = true; o.empty = false; o.hp = o.maxHp; setObjVisible(o, true); }
+      if (o.regrow <= 0) { o.alive = true; o.empty = false; o.hp = o.maxHp; setObjVisible(o, true); tell(o, 1); }
     }
   }
 }

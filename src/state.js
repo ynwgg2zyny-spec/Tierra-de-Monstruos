@@ -25,4 +25,9 @@ export const G = {
   shake: 0,
   hitstop: 0,
 };
+// Partida en grupo: lo rellena net.js. host = este dispositivo manda sobre el mundo; guest = recibe el mundo del anfitrión.
+// send(msg): el invitado envía al anfitrión, el anfitrión a todos. sendTo(id, msg): solo anfitrión. h = qué hacer con cada mensaje.
+// players(): los demás jugadores ({id, x, y, z, alive, remote}).
+const none = [];
+export const NET = { on: false, host: false, guest: false, n: 1, send() { }, sendTo() { }, players: () => none, h: {} };
 export const isNight = () => G.time < 0.23 || G.time > 0.77;

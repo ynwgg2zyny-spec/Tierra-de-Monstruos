@@ -1,10 +1,11 @@
 // Combate: daño, proyectiles, avisos en el suelo (telegrafiado), ondas, partículas y números flotantes
 import * as THREE from 'three';
 import { toonMat, addOutline, OUTLINE } from './toon.js';
-import { G } from './state.js';
+import { G, NET } from './state.js';
 import { heightAt, isWall, blastObjects, floorAt } from './world.js';
 import { alertNoise } from './creatures.js';
 import { R, playerHurtFx, respawn } from './player.js';
+import { closeSheet } from './ui.js';
 import { ARMORS, RES } from './data.js';
 import { rnd } from './noise.js';
 
@@ -17,10 +18,66 @@ export function enemies() {
   return out;
 }
 
+// A quién persigue un enemigo: al jugador vivo más cercano (en grupo, también a los compañeros; quien tiene un menú abierto no cuenta)
+const FAR = { x: 9999, y: 0, z: 9999, far: true, inv: { fruta: 0 }, items: {} };
+export function pickTarget(e, any = false) {
+  const P = G.P, mine = R.dead > 0 || (NET.on && G.paused && !any);
+  let best = mine ? null : P, bd = mine ? 1e9 : Math.hypot(P.x - e.x, P.z - e.z);
+  for (const p of NET.players()) { if (!p.alive || (p.busy && !any)) continue; const d = Math.hypot(p.x - e.x, p.z - e.z); if (d < bd) { bd = d; best = p; } }
+  return best || (NET.on && !any ? FAR : P);
+}
+// Golpe de un enemigo a un jugador concreto (al compañero se le avisa para que lo encaje, o lo esquive, en su dispositivo)
+export function hitTarget(T, dmg, from, opts = {}) {
+  if (T.far) return;
+  if (T.remote) NET.sendTo(T.id, { t: 'hit', d: dmg, x: from.x, z: from.z, o: opts }); else hurtPlayer(dmg, from, opts);
+}
+// Golpe en zona: afecta a todos los jugadores que cumplan la condición
+export function hurtAll(test, dmg, from, opts = {}) {
+  if (test(G.P)) hurtPlayer(dmg, from, opts);
+  for (const p of NET.players()) if (p.alive && test(p)) hitTarget(p, dmg, from, opts);
+}
+NET.h.hit = m => hurtPlayer(m.d, { x: m.x, z: m.z }, m.o || {});
+// El anfitrión aplica el daño que hacen los compañeros
+NET.h.dmg = m => {
+  if (!NET.host) return;
+  const e = m.id === -1 ? G.boss : G.creatures.find(c => c.nid === m.id); if (!e || e.dead || (e === G.boss && !e.active)) return;
+  const o = m.o || {}; e.hurt(m.d, { x: m.x, z: m.z }, o);
+  if (o.burn) e.burn = Math.max(e.burn || 0, o.burn); if (o.poison) e.poison = Math.max(e.poison || 0, o.poison);
+};
+NET.h.fx = m => {
+  if (!NET.guest) return; const a = m.a;
+  if (m.k === 'bul') { spawnBullet(a[0], a[1], a[2], a[3], { hostile: true }); muzzleFx(a[0], a[1], 0.8); }
+  else if (m.k === 'rock') spawnRock(a[0], a[1], a[2], a[3], a[4], a[5]);
+  else if (m.k === 'wave') shockwave(a[0], a[1], a[2], a[3], a[4]);
+  else if (m.k === 'txt') floatText(a[0], a[1], a[2]);
+  else if (m.k === 'burst') burst(a[0], a[1], a[2]);
+};
+// Flechas, balas y dinamita de los compañeros: se ven volar y explotar, pero el daño lo cuenta quien dispara
+const tellShot = (k, a) => { if (NET.on && NET.n > 1) NET.send({ t: 'shot', k, a }); };
+NET.h.shot = (m, from) => {
+  if (NET.host) NET.send(m, from);
+  if (G.mode !== 'play') return; const a = m.a;
+  if (m.k === 'arrow') spawnArrow(a[0], a[1], 0, a[2], a[3], true);
+  else if (m.k === 'bullet') spawnBullet(a[0], a[1], 0, a[2], { ghost: true });
+  else if (m.k === 'muzzle') muzzleFx(a[0], a[1], a[2]);
+  else if (m.k === 'tnt') spawnTnt(a[0], a[1], a[2], 0, true);
+};
+export function shotFx(p, dir, size) { muzzleFx(p, dir, size); tellShot('muzzle', [p, dir, size]); }
+const teleNet = new Map(); let teleN = 0;
+NET.h.tele = m => { if (NET.guest) { const t = telegraph(m.o); teleNet.set(m.id, t); if (teleNet.size > 60) teleNet.delete(teleNet.keys().next().value); } };
+NET.h.untele = m => { removeTele(teleNet.get(m.id)); teleNet.delete(m.id); };
+const share = () => NET.host && NET.n > 1;
+// Texto flotante que ven todos (gritos del jefe, "¡Aturdido!"…)
+export function shout(p, text, cls = '') { floatText(p, text, cls); if (share()) NET.send({ t: 'fx', k: 'txt', a: [{ x: p.x, y: p.y, z: p.z }, text, cls] }); }
+export function burstAll(p, color, n = 6) { burst(p, color, n); if (share()) NET.send({ t: 'fx', k: 'burst', a: [{ x: p.x, y: p.y, z: p.z }, color, n] }); }
+
 export function damageEnemy(e, dmg, from, opts = {}) {
   if (e.dead) return;
   dmg = Math.round(dmg);
-  e.hurt(dmg, from, opts);
+  if (NET.guest) { // el enemigo lo mueve el anfitrión: se le envía el golpe
+    if (e.inv) { floatText({ x: e.x, y: e.y + 6, z: e.z }, 'Inmune', 'bad'); return; }
+    NET.send({ t: 'dmg', id: e.nid, d: dmg, x: r1(from.x), z: r1(from.z), o: { heavy: opts.heavy, gun: opts.gun, bleed: opts.bleed, burn: opts.burn, poison: opts.poison } }); e.flashT = 0.18;
+  } else e.hurt(dmg, from, opts);
   if (opts.burn) { e.burn = Math.max(e.burn || 0, opts.burn); floatText({ x: e.x, y: (e.y || 0) + (e.h || 1.4) + 0.6, z: e.z }, 'Quemado', 'crit'); }
   if (opts.poison) { e.poison = Math.max(e.poison || 0, opts.poison); floatText({ x: e.x, y: (e.y || 0) + (e.h || 1.4) + 0.6, z: e.z }, 'Envenenado', 'good'); }
   floatText({ x: e.x, y: (e.y || 0) + (e.h || 1.4), z: e.z }, String(dmg), opts.heavy ? 'crit' : 'dmg');
@@ -53,11 +110,15 @@ export function hurtPlayer(dmg, from, opts = {}) {
 // Al quedarse sin vida el protagonista cae al suelo; un momento después despierta en el campamento (finishDeath)
 export function playerDied() {
   if (R.dead > 0) return;
+  R.down = NET.players().some(p => p.alive) ? 30 : 0; // en grupo queda caído un rato, por si un compañero lo reanima
+  if (NET.on && G.paused) closeSheet();
   R.dead = 1.6; G.P.hp = 0; R.atk = null; R.lock = null; G.shake = Math.max(G.shake, 0.5);
 }
 export function finishDeath() {
-  for (const c of G.creatures) if (Math.hypot(c.x - G.P.x, c.z - G.P.z) < 30) c.remove = true;
-  if (G.boss) G.boss.reset();
+  if (!NET.on) { // en grupo la pelea sigue para los demás
+    for (const c of G.creatures) if (Math.hypot(c.x - G.P.x, c.z - G.P.z) < 30) c.remove = true;
+    if (G.boss) G.boss.reset();
+  }
   clearCombat(); respawn();
 }
 
@@ -67,11 +128,12 @@ const arrowMats = { fire: new THREE.MeshBasicMaterial({ color: 0xff8a2a }), pois
 const tipGeo = new THREE.ConeGeometry(0.1, 0.28, 5).rotateX(Math.PI / 2);
 const rockGeo = new THREE.DodecahedronGeometry(0.8, 0), rockMat = toonMat('#8e8676');
 // fx: null (normal) | 'fire' (quema) | 'poison' (envenena)
-export function spawnArrow(pos, dir, dmg, speed, fx = null) {
+export function spawnArrow(pos, dir, dmg, speed, fx = null, ghost = false) {
+  if (!ghost) tellShot('arrow', [pos, dir, speed, fx]);
   const m = new THREE.Mesh(arrowGeo, fx ? arrowMats[fx] : arrowMat); G.scene.add(m);
   if (fx) { const tip = new THREE.Mesh(tipGeo, arrowMats[fx]); tip.position.z = 0.42; m.add(tip); }
   const l = Math.hypot(dir.x, dir.y, dir.z);
-  projs.push({ kind: 'arrow', m, fx, x: pos.x, y: pos.y, z: pos.z, vx: dir.x / l * speed, vy: dir.y / l * speed, vz: dir.z / l * speed, dmg, life: 2.5, trail: 0 });
+  projs.push({ kind: 'arrow', ghost, m, fx, x: pos.x, y: pos.y, z: pos.z, vx: dir.x / l * speed, vy: dir.y / l * speed, vz: dir.z / l * speed, dmg, life: 2.5, trail: 0 });
 }
 // Bala: muy rápida, sin caer. hostile = disparada por un forajido (daña al jugador; rodando se esquiva)
 const bulletGeo = new THREE.BoxGeometry(0.05, 0.05, 1.1);
@@ -80,7 +142,9 @@ const hostileMat = new THREE.MeshBasicMaterial({ color: 0xff7040, transparent: t
 export function spawnBullet(pos, dir, dmg, range, opts = {}) {
   const m = new THREE.Mesh(bulletGeo, opts.hostile ? hostileMat : bulletMat); G.scene.add(m);
   const l = Math.hypot(dir.x, dir.y, dir.z), speed = opts.hostile ? 38 : 75;
-  projs.push({ kind: 'bullet', m, hostile: !!opts.hostile, kb: !!opts.kb, x: pos.x, y: pos.y, z: pos.z, vx: dir.x / l * speed, vy: dir.y / l * speed, vz: dir.z / l * speed, dmg, life: range / speed });
+  if (!opts.hostile && !opts.ghost) tellShot('bullet', [pos, dir, range]);
+  if (opts.hostile && share()) NET.send({ t: 'fx', k: 'bul', a: [{ x: r1(pos.x), y: r1(pos.y), z: r1(pos.z) }, dir, dmg, range] });
+  projs.push({ kind: 'bullet', ghost: !!opts.ghost, m, hostile: !!opts.hostile, kb: !!opts.kb, x: pos.x, y: pos.y, z: pos.z, vx: dir.x / l * speed, vy: dir.y / l * speed, vz: dir.z / l * speed, dmg, life: range / speed });
 }
 // Fogonazo y humo en la boca del cañón
 let flashLight = null;
@@ -103,17 +167,19 @@ function smoke(p, n, spread = 0.3, col = '#d8d2c6', sz = 1) {
 export function dust(x, y, z, n, col, sz = 0.6) { smoke({ x, y: y + 0.12, z }, n, 0.16, col, sz); }
 // Dinamita: vuela en parábola, chisporrotea en el suelo (con aviso rojo) y explota
 const tntGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.32, 6), tntMat = toonMat('#c4342a');
-export function spawnTnt(from, tx, tz, dmg) {
+export function spawnTnt(from, tx, tz, dmg, ghost = false) {
+  if (!ghost) tellShot('tnt', [from, tx, tz]);
   const m = new THREE.Mesh(tntGeo, tntMat); m.castShadow = true; G.scene.add(m);
   const T = 0.75, ty = heightAt(tx, tz) + 0.1, vy = (ty - from.y + 0.5 * 14 * T * T) / T;
-  projs.push({ kind: 'tnt', m, x: from.x, y: from.y, z: from.z, vx: (tx - from.x) / T, vy, vz: (tz - from.z) / T, dmg, life: T, tx, tz, fuse: -1 });
+  projs.push({ kind: 'tnt', ghost, m, x: from.x, y: from.y, z: from.z, vx: (tx - from.x) / T, vy, vz: (tz - from.z) / T, dmg, life: T, tx, tz, fuse: -1 });
 }
-export function explode(x, z, dmg, rad = 4.5) {
+export function explode(x, z, dmg, rad = 4.5, ghost = false) {
   const y = heightAt(x, z), P = G.P;
   burst({ x, y: y + 0.6, z }, '#ff9a30', 18); burst({ x, y: y + 0.6, z }, '#ffe08a', 10); smoke({ x, y: y + 1, z }, 14, 1.4, '#6a625a');
-  shockwaveFx(x, z, rad); G.shake = Math.max(G.shake, 0.7); G.hitstop = 0.06;
+  shockwaveFx(x, z, rad); G.shake = Math.max(G.shake, 0.7 * (ghost ? Math.max(0, 1 - Math.hypot(P.x - x, P.z - z) / 35) : 1)); if (!ghost) G.hitstop = 0.06;
   if (!flashLight) { flashLight = new THREE.PointLight(0xffc060, 0, 9, 2); G.scene.add(flashLight); }
   flashLight.position.set(x, y + 2, z); flashLight.distance = 18; flashLight.intensity = 14;
+  if (ghost) return; // la dinamita de un compañero no te hace daño
   for (const e of enemies()) {
     const d = Math.hypot(e.x - x, e.z - z) - e.r;
     if (d < rad) damageEnemy(e, dmg * (1 - Math.max(0, d) / rad * 0.5), { x, z }, { heavy: true, gun: true, burn: 2 });
@@ -141,7 +207,8 @@ export function spawnRock(from, tx, tz, dmg, T = 1.15, color = null) {
   const m = new THREE.Mesh(rockGeo, rm); m.castShadow = true; addOutline(m, OUTLINE.thick); G.scene.add(m);
   const ty = heightAt(tx, tz);
   const vy = (ty - from.y + 0.5 * 14 * T * T) / T;
-  const tele = telegraph({ x: tx, z: tz, r: 2.4, dur: T });
+  if (share()) NET.send({ t: 'fx', k: 'rock', a: [{ x: r1(from.x), y: r1(from.y), z: r1(from.z) }, r1(tx), r1(tz), dmg, T, color] });
+  const tele = telegraph({ x: tx, z: tz, r: 2.4, dur: T, nb: true });
   projs.push({ kind: 'rock', color: color || '#8e8676', m, x: from.x, y: from.y, z: from.z, vx: (tx - from.x) / T, vy, vz: (tz - from.z) / T, dmg, life: T, tele, tx, tz });
 }
 
@@ -155,13 +222,17 @@ export function telegraph(o) {
   outer.rotation.x = inner.rotation.x = -Math.PI / 2;
   if (o.len) { outer.position.z = inner.position.z = o.len / 2; g.rotation.y = o.ang; }
   g.add(outer, inner); g.position.set(o.x, heightAt(o.x, o.z) + 0.12, o.z); G.scene.add(g);
-  const t = { ...o, g, inner, t: 0 }; teles.push(t); return t;
+  const t = { ...o, g, inner, t: 0 }; teles.push(t);
+  // en grupo, los compañeros ven el mismo aviso (cid = enemigo al que acompaña, -1 el jefe; hz = golpea al terminar)
+  if (share() && !o.nb) { t.nid = ++teleN; NET.send({ t: 'tele', id: t.nid, o: { x: r1(o.x), z: r1(o.z), r: o.r, len: o.len, w: o.w, ang: o.ang, dur: o.dur, cid: o.cid, hz: o.hz } }); }
+  return t;
 }
-export function removeTele(t) { if (!t) return; t.dead = true; G.scene.remove(t.g); }
+export function removeTele(t) { if (!t || t.dead) return; t.dead = true; G.scene.remove(t.g); if (t.nid && NET.host) NET.send({ t: 'untele', id: t.nid }); }
 
 // Onda expansiva: hay que esquivarla rodando a través
 const waveGeo = new THREE.RingGeometry(0.86, 1, 40);
 export function shockwave(x, z, dmg, speed = 9, maxR = 16) {
+  if (share()) NET.send({ t: 'fx', k: 'wave', a: [r1(x), r1(z), dmg, speed, maxR] });
   const m = new THREE.Mesh(waveGeo, new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
   m.rotation.x = -Math.PI / 2; m.position.set(x, heightAt(x, z) + 0.2, z); G.scene.add(m);
   waves.push({ m, x, z, r: 0.5, dmg, speed, maxR, hit: false });
@@ -201,7 +272,7 @@ export function floatText(p, text, cls = '') {
   if (floats.length > 24) { const f = floats.shift(); f.el.remove(); }
 }
 
-const v3 = new THREE.Vector3();
+const v3 = new THREE.Vector3(), r1 = n => Math.round(n * 10) / 10;
 export function updateCombat(dt) {
   const P = G.P;
   for (let i = projs.length - 1; i >= 0; i--) {
@@ -209,7 +280,7 @@ export function updateCombat(dt) {
     p.life -= dt;
     if (p.kind === 'tnt' && p.fuse >= 0) { // en el suelo, con la mecha encendida
       p.fuse -= dt; if (Math.random() < dt * 30) burst({ x: p.x, y: p.y + 0.2, z: p.z }, '#ffd36a', 1);
-      if (p.fuse <= 0) { removeTele(p.tele); G.scene.remove(p.m); projs.splice(i, 1); explode(p.x, p.z, p.dmg); }
+      if (p.fuse <= 0) { removeTele(p.tele); G.scene.remove(p.m); projs.splice(i, 1); explode(p.x, p.z, p.dmg, 4.5, p.ghost); }
       continue;
     }
     const ox = p.x, oy = p.y, oz = p.z;
@@ -232,12 +303,12 @@ export function updateCombat(dt) {
           const y = oy + (p.y - oy) * t, ey = e.y || 0;
           if (y > ey - 0.3 && y < ey + (e.h || 1.4) + 0.6) { best = e; bt = t; }
         }
-        if (best) { damageEnemy(best, p.dmg, { x: ox, z: oz }, { gun: true, heavy: p.kb }); done = true; }
+        if (best) { if (!p.ghost) damageEnemy(best, p.dmg, { x: ox, z: oz }, { gun: true, heavy: p.kb }); done = true; }
       }
       if (p.y < heightAt(p.x, p.z) || isWall(p.x, p.z)) { done = true; burst({ x: p.x, y: Math.max(p.y, heightAt(p.x, p.z) + 0.1), z: p.z }, '#b8ae9c', 2); }
     } else if (p.kind === 'tnt') {
       p.m.rotation.x += dt * 9;
-      if (done) { p.x = p.tx; p.z = p.tz; p.y = heightAt(p.tx, p.tz) + 0.08; p.m.position.set(p.x, p.y, p.z); p.m.rotation.set(Math.PI / 2, 0, 0.4); p.fuse = 1.1; p.tele = telegraph({ x: p.x, z: p.z, r: 4.5, dur: 1.1 }); continue; }
+      if (done) { p.x = p.tx; p.z = p.tz; p.y = heightAt(p.tx, p.tz) + 0.08; p.m.position.set(p.x, p.y, p.z); p.m.rotation.set(Math.PI / 2, 0, 0.4); p.fuse = 1.1; p.tele = telegraph({ x: p.x, z: p.z, r: 4.5, dur: 1.1, nb: true }); continue; }
     } else if (p.kind === 'arrow') {
       p.m.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
       if (p.fx && (p.trail -= dt) <= 0) { p.trail = 0.05; burst({ x: p.x, y: p.y, z: p.z }, p.fx === 'fire' ? '#ffb03a' : '#7be05a', 1); }
@@ -247,7 +318,7 @@ export function updateCombat(dt) {
           const opts = {};
           if (p.fx === 'fire') opts.burn = G.weather.rain > 0.5 ? 2.5 : 5;
           if (p.fx === 'poison') opts.poison = 8;
-          damageEnemy(e, p.dmg, { x: p.x - p.vx, z: p.z - p.vz }, opts); done = true; break;
+          if (!p.ghost) damageEnemy(e, p.dmg, { x: p.x - p.vx, z: p.z - p.vz }, opts); done = true; break;
         }
       }
       if (p.y < heightAt(p.x, p.z)) done = true;
@@ -265,7 +336,14 @@ export function updateCombat(dt) {
     t.t += dt; const k = Math.min(1, t.t / t.dur);
     if (t.len) t.inner.scale.set(1, k, 1), t.inner.position.z = t.len * k / 2; else t.inner.scale.setScalar(Math.max(0.01, k));
     if (t.follow) { t.g.position.set(t.follow.x, heightAt(t.follow.x, t.follow.z) + 0.12, t.follow.z); }
-    if (t.t >= t.dur) { removeTele(t); teles.splice(i, 1); t.onDone && t.onDone(); }
+    if (t.cid && NET.guest) { const c = t.cid === -1 ? G.boss : G.creatures.find(c => c.nid === t.cid); if (c) { t.g.position.set(c.x, heightAt(c.x, c.z) + 0.12, c.z); t.g.rotation.y = c.yaw; } }
+    if (t.t >= t.dur) {
+      t.nid = 0; removeTele(t); teles.splice(i, 1); t.onDone && t.onDone();
+      if (t.hz && !(G.boss && G.boss.dead)) { // zona que golpea al terminar el aviso (pinchos, estalactitas…): cada jugador comprueba la suya
+        burst({ x: t.x, y: heightAt(t.x, t.z) + 0.6, z: t.z }, t.hz.c, 10); G.shake = Math.max(G.shake, 0.2);
+        if (Math.hypot(P.x - t.x, P.z - t.z) < t.r) hurtPlayer(t.hz.d, { x: t.x, z: t.z }, { kb: t.hz.kb });
+      }
+    }
   }
   for (let i = waves.length - 1; i >= 0; i--) {
     const w = waves[i]; if (!w) continue; w.r += w.speed * dt; w.m.scale.setScalar(w.r); w.m.material.opacity = 0.85 * (1 - w.r / w.maxR);

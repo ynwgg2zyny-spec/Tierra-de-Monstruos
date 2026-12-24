@@ -1,4 +1,5 @@
 // Interfaz: HUD, avisos, hojas (mochila, campamento, estación, pausa) y minimapa
+import { Net, netPlayers } from './net.js';
 import { G, isNight } from './state.js';
 import { RES, RECIPES, STRUCTS, WEAPONS, SHOP, SELL, OBJECTIVES, CLASSES, STATION_POS, ARENA_POS, WORLD, ARMORS, UPGRADE2, UPGRADE3_PRICE, WEAPON_LVL } from './data.js';
 import { R, equip, cam, weaponLvl, weaponDmg, equipArmor, AMMO, money, addMoney, coinKey, coinLabel } from './player.js';
@@ -47,6 +48,10 @@ export function initUI(opts) {
     if (a === 'quality') { onQuality(); }
     if (a === 'ink') { G.ink = !G.ink; try { localStorage.setItem('tdm3d-ink', G.ink ? '1' : '0'); } catch (e) { } }
     if (a === 'resume') return closeSheet();
+    if (a === 'give') return openSheet(give);
+    if (a === 'pause') return openSheet(pause);
+    if (a === 'giveCoin') { const [k, n] = v.split(':'); addMoney(+n, k); }
+    if (a === 'giveRes') { const [k, n] = v.split(':'); G.P.inv[k] = Math.max(0, (G.P.inv[k] || 0) + +n); }
     refresh();
   });
 }
@@ -279,12 +284,23 @@ export function openRosa() {
   });
 }
 
+/* Añadir dinero y recursos al personaje propio (opcional) */
+function give() {
+  const P = G.P, btns = (a, k, ns) => `<div class="gv">${ns.map(n => `<button class="btn" data-a="${a}" data-v="${k}:${n}">+${n}</button>`).join('')}</div>`;
+  return head('Añadir dinero y recursos', 'Solo para tu personaje. Se guarda con él.') + `<div class="sh-body">
+    <div class="sec">Dinero</div>${Object.keys(COINS).map(k => row(COINS[k].n, `Tienes ${money(k)}`, btns('giveCoin', k, [10, 100]))).join('')}
+    <div class="sec">Recursos</div>${Object.keys(RES).filter(k => !TROPHIES.includes(k)).map(k => row(RES[k], `Tienes ${P.inv[k] || 0}`, btns('giveRes', k, [5, 50]))).join('')}
+    <div class="m-actions" style="margin-top:12px"><button class="big alt" data-a="pause">Volver a Pausa</button></div></div>`;
+}
+
 /* Pausa */
 export function openPause() { openSheet(pause); }
 function pause() {
   return head('Pausa', `${G.P.name} · ${CLASSES[G.P.cls].n} · Día ${G.day}`) + `<div class="sh-body">
+    ${Net.role ? row('Partida en grupo', `Código de sala: <b>${Net.code}</b> · ${Net.count} ${Net.count === 1 ? 'jugador' : 'jugadores'}${Net.role === 'host' ? ' · tú has creado la sala' : ''}`, '') : ''}
     ${row('Calidad gráfica', `Ahora: ${G.quality === 'low' ? 'rendimiento (sin sombras)' : 'alta (con sombras)'}`, '<button class="btn" data-a="quality">Cambiar</button>')}
     ${row('Líneas de cómic', `Ahora: ${G.ink ? 'activadas' : 'apagadas'} · dibuja contornos también por dentro; puede ir más lento`, '<button class="btn" data-a="ink">Cambiar</button>')}
+    ${row('Dinero y recursos', 'Añade a tu personaje lo que quieras, si quieres', '<button class="btn" data-a="give">Añadir</button>')}
     <div class="sec">Controles</div>
     <p class="note"><b>Mover:</b> joystick en la mitad izquierda · <b>Cámara:</b> arrastra en la mitad derecha<br>
     <b>Atacar:</b> toca; mantén para golpe cargado · <b>Rodar:</b> esquiva con invulnerabilidad<br>
@@ -342,6 +358,8 @@ export function updateHud(dt) {
     if (b && b.active && !b.dead) { bb.hidden = false; $('#bossI').style.width = (b.hp / b.maxHp * 100) + '%'; $('#bossPhase').textContent = `Fase ${b.phase}`; } else bb.hidden = true;
     const tg = $('#target');
     if (R.lock && R.lock !== b) { tg.hidden = false; tg.querySelector('span').textContent = R.lock.name; tg.querySelector('i').style.width = (R.lock.hp / R.lock.maxHp * 100) + '%'; } else tg.hidden = true;
+    // caído, esperando ayuda
+    const db = $('#downBox'); db.hidden = !(R.down > 0); if (R.down > 0) $('#downT').textContent = Math.ceil(R.down);
     // aviso de vida baja
     document.body.classList.toggle('lowhp', P.hp < P.maxHp * 0.25);
   }
@@ -359,6 +377,7 @@ function drawMini() {
   dot(STATION_POS.x, STATION_POS.z, '#4fbf7a', 6);
   dot(ARENA_POS.x, ARENA_POS.z, G.defeated ? '#777' : '#d4573b', 7);
   if (G.camp) dot(G.camp.x, G.camp.z, '#e2a440', 5);
+  for (const o of netPlayers()) dot(o.x, o.z, o.down ? '#ff5a4a' : '#6fc3ff', o.down ? 6 : 4.5); // compañeros de partida
   for (const c of G.creatures) if (!c.dead && (!c.def.stealth || c.alpha > 0.5) && Math.hypot(c.x - P.x, c.z - P.z) < 30) dot(c.x, c.z, c.def.dmg ? '#e98c74' : '#c9b48a', 2.5);
   g.restore();
   // jugador (siempre arriba = hacia donde mira la cámara)

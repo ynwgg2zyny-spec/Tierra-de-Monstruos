@@ -1,12 +1,12 @@
 // Jefes de cada territorio (3 fases). Gorila (Jungla), Momia (Desierto), Yeti (Montañas),
 // Monstruo del Lago (Lagos) y Murciélago gigante (Cuevas). Sus datos están en biomes.js (BOSSES).
-import { G } from './state.js';
+import { G, NET } from './state.js';
 import { ARENA_POS, RES } from './data.js';
 import { BOSSES, biome, nextBiome, BIOMES } from './biomes.js';
 import { buildGorilla, buildMummy, buildLakeMonster, buildBatBoss, flash } from './models.js';
 import { heightAt, collide, nearby, destroyObject, isTree, ARENA_POND, placeBlob } from './world.js';
 import { makeBlob } from './toon.js';
-import { hurtPlayer, telegraph, removeTele, shockwave, spawnRock, burst, floatText, dotTick } from './combat.js';
+import { telegraph, removeTele, shockwave, spawnRock, burst, floatText, dotTick, pickTarget, hitTarget, hurtAll, shout, burstAll } from './combat.js';
 import { summonMonkeys } from './creatures.js';
 import { addMoney, coinLabel } from './player.js';
 import { toast, bossIntro, sendTelegram } from './ui.js';
@@ -26,7 +26,7 @@ class Boss {
   constructor() {
     this.id = biome().boss; this.cfg = BOSSES[this.id];
     this.model = buildBossModel(this.id); this.model.group.scale.setScalar(this.cfg.scale); G.scene.add(this.model.group);
-    this.r = this.cfg.r; this.h = this.cfg.h; this.maxHp = this.cfg.hp; this.name = this.cfg.n;
+    this.r = this.cfg.r; this.h = this.cfg.h; this.maxHp = this.cfg.hp; this.name = this.cfg.n; this.nid = -1;
     this.blob = makeBlob(this.r * 1.35); this.blob.visible = false; G.scene.add(this.blob);
     this.reset();
     if (G.defeated) this.setDefeated();
@@ -46,7 +46,7 @@ class Boss {
     if (this.inv) { floatText({ x: this.x, y: this.y + 6, z: this.z }, 'Inmune', 'bad'); return; }
     if (this.state === 'stun') dmg *= 1.5;
     // las balas enfurecen a los guardianes: se vuelven más rápidos
-    if (opts && opts.gun && !this.angry) { this.angry = true; floatText({ x: this.x, y: this.y + 7, z: this.z }, '¡ENFURECIDO!', 'bad'); toast('Las balas no asustan a un guardián… solo lo enfadan. Ahora es más rápido.', 'bad', 5); }
+    if (opts && opts.gun && !this.angry) { this.angry = true; shout({ x: this.x, y: this.y + 7, z: this.z }, '¡ENFURECIDO!', 'bad'); toast('Las balas no asustan a un guardián… solo lo enfadan. Ahora es más rápido.', 'bad', 5); }
     this.hp -= dmg; this.flashT = 0.15;
     if (this.hp <= 0) return this.die();
     this.checkPhase();
@@ -57,15 +57,22 @@ class Boss {
   }
   toPhase(n) {
     this.phase = n; this.go('roar', 1.8); this.inv = true; removeTele(this.tele); this.jumpY = 0; // si cambia de fase en pleno salto, que no se quede flotando
-    G.shake = 0.6;
-    toast(n === 2 ? this.cfg.p2 : this.cfg.p3, 'bad', 5);
+    this.phaseFx(n);
     if (n === 3 && this.cfg.destroysTrees) {
       for (const o of nearby(ARENA_POS.x, ARENA_POS.z, 36)) if (isTree(o) && Math.hypot(o.x - ARENA_POS.x, o.z - ARENA_POS.z) < 36) { destroyObject(o); burst({ x: o.x, y: o.y + 3, z: o.z }, '#3f7a34', 6); }
     }
   }
+  phaseFx(n) { G.shake = 0.6; toast(n === 2 ? this.cfg.p2 : this.cfg.p3, 'bad', 5); }
+  wakeFx() {
+    const cfg = this.cfg;
+    document.querySelector('#bossIntro small').textContent = cfg.title; document.querySelector('#bossIntro b').textContent = cfg.n;
+    document.querySelector('#bossbar span').textContent = cfg.n;
+    bossIntro(); toast(cfg.wake, 'bad', 5);
+  }
   die() {
     this.dead = true; this.active = false; this.hp = 0; this.blob.visible = false; G.defeated = true; removeTele(this.tele); flash(this.model, 0);
-    for (const c of G.creatures) if (c.summoned) c.remove = true;
+    if (NET.host) { NET.send({ t: 'bs', s: this.snap() }); for (const c of G.creatures) if (c.summoned) c.remove = true; }
+    else if (!NET.on) for (const c of G.creatures) if (c.summoned) c.remove = true;
     const P = G.P, tr = this.cfg.trophy; addMoney(60); P.inv[tr] = (P.inv[tr] || 0) + 1; P.inv.piel += 4; P.inv.carne += 6;
     burst({ x: this.x, y: this.y + 3, z: this.z }, '#4fbf7a', 40); G.shake = 0.8;
     toast(`¡Has derrotado a ${this.cfg.n === 'Momia gigante' ? 'la' : 'el'} ${this.cfg.n}! +60 de ${coinLabel()}, ${RES[tr].toLowerCase()}, pieles y carne.`, 'good', 7);
@@ -75,30 +82,50 @@ class Boss {
     if (G.biome === 'cuevas') setTimeout(() => toast(FINALE, 'good', 14), 5500);
     this.deathT = 1.2; save();
   }
+  snap() {
+    const r1 = n => Math.round(n * 10) / 10, r2 = n => Math.round(n * 100) / 100;
+    return [r1(this.x), r1(this.z), r2(this.yaw), this.state, r2(this.t), Math.round(this.hp), this.phase, this.active ? 1 : 0, this.inv ? 1 : 0, r2(this.jumpY || 0), r2(this.hover || 0),
+      this.flashT > 0 ? 1 : 0, this.dead ? 1 : 0, this.moveN ? 1 : 0];
+  }
+  // Invitado: el jefe lo mueve el anfitrión; aquí se dibuja y se enseñan sus avisos
+  puppet(dt) {
+    const s = this.net, m = this.model;
+    if (this.dead) { if (this.deathT > 0) this.fallAnim(dt); return; }
+    if (!s) { this.pose('sleep', dt); return; }
+    if (s[12]) return this.die();
+    const k = 1 - Math.exp(-12 * dt);
+    if (!this.active || Math.hypot(s[0] - this.x, s[1] - this.z) > 12) { this.x = s[0]; this.z = s[1]; }
+    this.x += (s[0] - this.x) * k; this.z += (s[1] - this.z) * k; this.yaw += angDiff(this.yaw, s[2]) * k; this.y = heightAt(this.x, this.z);
+    if (s[3] !== this.state) this.t = s[4]; else this.t -= dt;
+    this.state = s[3]; this.hp = s[5]; this.inv = !!s[8]; this.jumpY = s[9]; this.hover = s[10]; this.flashT = s[11] ? 0.1 : this.flashT - dt;
+    if (s[6] > this.phase && s[7]) this.phaseFx(s[6]); this.phase = s[6];
+    if (s[7] && !this.active) this.wakeFx(); this.active = !!s[7];
+    const move = s[13] ? this.cfg.spd : 0; if (move) this.walk += dt * move;
+    this.tgt = pickTarget(this, true);
+    this.pose(this.active ? this.state : 'sleep', dt, move);
+    flash(m, this.flashT > 0 ? 0.9 : this.state === 'stun' ? 0.3 + Math.sin(performance.now() / 80) * 0.2 : this.phase === 3 ? 0.25 : 0, this.flashT > 0 ? 0xffffff : this.state === 'stun' ? 0x40a0ff : 0xff2a10);
+  }
+  fallAnim(dt) {
+    const m = this.model, cfg = this.cfg;
+    this.deathT -= dt;
+    if (cfg.still) { m.group.position.y = this.y - 6 * (1 - this.deathT / 1.2); if (this.deathT <= 0) m.group.visible = false; }
+    else { m.group.rotation.z = Math.min(Math.PI / 2, m.group.rotation.z + dt * 2); m.group.position.y = this.y - 0.6 * (1 - this.deathT / 1.2); }
+  }
   go(state, t) { this.state = state; this.t = t; }
 
   update(dt) {
-    const P = G.P, m = this.model, cfg = this.cfg;
-    if (this.dead) {
-      if (this.deathT > 0) {
-        this.deathT -= dt;
-        if (cfg.still) { m.group.position.y = this.y - 6 * (1 - this.deathT / 1.2); if (this.deathT <= 0) m.group.visible = false; }
-        else { m.group.rotation.z = Math.min(Math.PI / 2, m.group.rotation.z + dt * 2); m.group.position.y = this.y - 0.6 * (1 - this.deathT / 1.2); }
-      }
-      return;
-    }
+    if (NET.guest) return this.puppet(dt);
+    const P = this.tgt = pickTarget(this, true), m = this.model, cfg = this.cfg;
+    if (NET.host && NET.n > 1) { this.snapT = (this.snapT || 0) - dt; if (this.snapT <= 0) { this.snapT = 0.1; NET.send({ t: 'bs', s: this.snap() }); } }
+    if (this.dead) { if (this.deathT > 0) this.fallAnim(dt); return; }
     const dx = P.x - this.x, dz = P.z - this.z, d = Math.hypot(dx, dz), toP = Math.atan2(dx, dz);
-    const dHome = Math.hypot(P.x - ARENA_POS.x, P.z - ARENA_POS.z);
+    const dHome = Math.min(...[G.P, ...NET.players()].map(p => Math.hypot(p.x - ARENA_POS.x, p.z - ARENA_POS.z))); // el jugador más cercano a la arena
     if (!this.active) {
-      if (dHome < 19) {
-        this.active = true; this.go('roar', 1.8); this.inv = true;
-        document.querySelector('#bossIntro small').textContent = cfg.title; document.querySelector('#bossIntro b').textContent = cfg.n;
-        document.querySelector('#bossbar span').textContent = cfg.n;
-        bossIntro(); toast(cfg.wake, 'bad', 5);
-      }
+      if (dHome < 19) { this.active = true; this.go('roar', 1.8); this.inv = true; this.wakeFx(); }
       this.pose('sleep', dt); return;
     }
     if (dHome > 36) { this.reset(); toast(cfg.home); return; }
+    this.moveN = false;
     this.t -= dt; this.flashT -= dt; this.cd -= dt; this.summonCd -= dt;
     const dot = dotTick(this, dt) * (this.inv ? 0 : 1); // fuego y veneno (menos efecto en el jefe)
     if (dot) { this.hp -= dot * 0.7; if (this.hp <= 0) return this.die(); this.checkPhase(); }
@@ -119,7 +146,7 @@ class Boss {
       case 'swipe':
         this.face(toP, dt, 3);
         if (this.t <= 0) {
-          if (d < reach + 0.4 && Math.abs(angDiff(this.yaw, toP)) < 1.2) hurtPlayer(16, this, { kb: 3 });
+          hurtAll(p => Math.hypot(p.x - this.x, p.z - this.z) < reach + 0.4 && Math.abs(angDiff(this.yaw, Math.atan2(p.x - this.x, p.z - this.z))) < 1.2, 16, this, { kb: 3 });
           burst({ x: this.x + Math.sin(this.yaw) * 3, y: this.y + 1, z: this.z + Math.cos(this.yaw) * 3 }, cfg.rainColor, 6);
           this.go('recover', 0.6);
         }
@@ -127,7 +154,7 @@ class Boss {
       case 'slam': {
         if (this.t <= 0) {
           G.shake = 0.5; burst({ x: this.x, y: this.y + 0.5, z: this.z }, cfg.rainColor, 14);
-          if (Math.hypot(P.x - this.slamX, P.z - this.slamZ) < this.slamR) hurtPlayer(24, { x: this.slamX, z: this.slamZ }, { kb: 3 });
+          hurtAll(p => Math.hypot(p.x - this.slamX, p.z - this.slamZ) < this.slamR, 24, { x: this.slamX, z: this.slamZ }, { kb: 3 });
           if (cfg.slamWave && this.phase >= 2 && this.combo === 0) shockwave(this.x, this.z, 14, 8, 11);
           if (this.combo > 0) { this.combo--; this.startSlam(3.6, 0.45); }
           else this.go('recover', this.phase === 3 ? 0.7 : 1.0);
@@ -137,14 +164,14 @@ class Boss {
       case 'chargeWind':
         if (this.tele) this.tele.g.rotation.y = this.yaw;
         this.face(toP, dt, 1.2);
-        if (this.t <= 0) { removeTele(this.tele); this.go('charge', cfg.still ? 0.55 : 1.05); this.hit = false; }
+        if (this.t <= 0) { removeTele(this.tele); this.go('charge', cfg.still ? 0.55 : 1.05); this.hit = new Set(); }
         break;
       case 'charge':
         this.x += Math.sin(this.yaw) * 18 * dt; this.z += Math.cos(this.yaw) * 18 * dt;
-        if (!this.hit && d < this.r + 1.2) { this.hit = true; hurtPlayer(20, this, { kb: 5 }); }
+        hurtAll(p => !this.hit.has(p.id || 0) && Math.hypot(p.x - this.x, p.z - this.z) < this.r + 1.2 && !!this.hit.add(p.id || 0), 20, this, { kb: 5 });
         if (cfg.destroysTrees) for (const o of nearby(this.x, this.z, 3)) if (isTree(o) && o.alive && Math.hypot(o.x - this.x, o.z - this.z) < 3) { destroyObject(o); burst({ x: o.x, y: o.y + 2, z: o.z }, '#6b4a2e', 8); G.shake = 0.4; }
         if (this.t <= 0) {
-          this.go('stun', cfg.still ? 2.4 : this.phase === 3 ? 0.9 : 1.5); floatText({ x: this.x, y: this.y + 6, z: this.z }, '¡Aturdido!', 'good');
+          this.go('stun', cfg.still ? 2.4 : this.phase === 3 ? 0.9 : 1.5); shout({ x: this.x, y: this.y + 6, z: this.z }, '¡Aturdido!', 'good');
           if (cfg.still) { G.shake = 0.5; burst({ x: this.x, y: this.y + 0.5, z: this.z }, '#6fd0e0', 16); }
         }
         break;
@@ -173,7 +200,7 @@ class Boss {
         this.x += (this.jx - this.x) * Math.min(1, dt * 3); this.z += (this.jz - this.z) * Math.min(1, dt * 3);
         if (this.t <= 0) {
           this.jumpY = 0; removeTele(this.tele); G.shake = 0.7; burst({ x: this.x, y: this.y + 0.5, z: this.z }, cfg.rainColor, 18);
-          if (d < 4) hurtPlayer(26, this, { kb: 4 });
+          hurtAll(p => Math.hypot(p.x - this.x, p.z - this.z) < 4, 26, this, { kb: 4 });
           shockwave(this.x, this.z, 20, 10, 18);
           this.go('recover', 0.9);
         }
@@ -183,6 +210,7 @@ class Boss {
         if (this.t <= 0) { this.go('chase', 0); this.cd = (this.phase === 3 ? 0.5 : 1.0) + rnd(0, 0.6); }
         break;
     }
+    this.moveN = !!move;
     if (move) { this.x += Math.sin(this.yaw) * move * dt; this.z += Math.cos(this.yaw) * move * dt; this.walk += dt * move; }
     collide(this, this.r * 0.7);
     // el Monstruo del Lago se queda cerca del estanque (solo se lanza un poco a la orilla)
@@ -199,21 +227,16 @@ class Boss {
     this.tele = telegraph({ x: this.slamX, z: this.slamZ, r, dur: wind }); this.go('slam', wind);
   }
   startRain() {
-    const P = G.P, n = this.phase === 3 ? 6 : 4, cfg = this.cfg;
-    for (let i = 0; i < n; i++) {
+    const n = this.phase === 3 ? 6 : 4, cfg = this.cfg, who = [G.P, ...NET.players().filter(p => p.alive && Math.hypot(p.x - ARENA_POS.x, p.z - ARENA_POS.z) < 36)];
+    for (const P of who) for (let i = 0; i < n; i++) { // una lluvia sobre cada jugador que esté en la arena
       const a = rnd(0, 6.28), rr = i ? rnd(2, 7) : 0, x = P.x + Math.cos(a) * rr, z = P.z + Math.sin(a) * rr;
-      const tl = telegraph({ x, z, r: 2.2, dur: 1.0 + i * 0.12 });
-      tl.onDone = () => {
-        if (this.dead) return;
-        burst({ x, y: heightAt(x, z) + 0.6, z }, cfg.rainColor, 10); G.shake = Math.max(G.shake, 0.2);
-        if (Math.hypot(G.P.x - x, G.P.z - z) < 2.2) hurtPlayer(15, { x, z }, { kb: 2 });
-      };
+      telegraph({ x, z, r: 2.2, dur: 1.0 + i * 0.12, hz: { d: 15, kb: 2, c: cfg.rainColor } });
     }
-    floatText({ x: this.x, y: this.y + 7, z: this.z }, cfg.rainName ? `¡${cfg.rainName}!` : '¡Cuidado!', 'bad');
+    shout({ x: this.x, y: this.y + 7, z: this.z }, cfg.rainName ? `¡${cfg.rainName}!` : '¡Cuidado!', 'bad');
     this.go('rain', 1.0);
   }
   choose(d) {
-    const P = G.P, cfg = this.cfg, mv = k => cfg.moves[k] && this.phase >= cfg.moves[k], opts = [], reach = cfg.reach || 4.6;
+    const P = this.tgt || G.P, cfg = this.cfg, mv = k => cfg.moves[k] && this.phase >= cfg.moves[k], opts = [], reach = cfg.reach || 4.6;
     if (d < reach + 0.4) { if (mv('swipe')) opts.push('swipe', 'swipe'); if (mv('slam')) opts.push('slam'); }
     if (mv('charge') && d >= 5 && d < 22) opts.push('charge');
     if (mv('rock') && d > 6) opts.push('rock', 'rock');
@@ -228,17 +251,17 @@ class Boss {
     if (pick === 'swipe') this.go('swipe', 0.55);
     else if (pick === 'slam') this.startSlam(5, this.phase === 3 ? 0.7 : 0.95);
     else if (pick === 'frenzy') { this.combo = 2; this.startSlam(3.6, 0.5); }
-    else if (pick === 'charge') { this.yaw = Math.atan2(P.x - this.x, P.z - this.z); this.tele = telegraph({ x: this.x, z: this.z, len: cfg.still ? 11 : 19, w: 3.4, ang: this.yaw, dur: 0.85, follow: this }); this.go('chargeWind', 0.85); }
+    else if (pick === 'charge') { this.yaw = Math.atan2(P.x - this.x, P.z - this.z); this.tele = telegraph({ x: this.x, z: this.z, len: cfg.still ? 11 : 19, w: 3.4, ang: this.yaw, dur: 0.85, follow: this, cid: -1 }); this.go('chargeWind', 0.85); }
     else if (pick === 'rock') this.go('rock', 0.65);
     else if (pick === 'rain') this.startRain();
-    else if (pick === 'screech') { this.go('screech', 0.6); floatText({ x: this.x, y: this.y + 7, z: this.z }, this.id === 'lago' ? '¡GROAAR!' : '¡IIIIIIH!', 'bad'); }
-    else if (pick === 'summon') { this.summonCd = 22; this.go('summon', 0.9); floatText({ x: this.x, y: this.y + 7, z: this.z }, cfg.summonCry, 'bad'); }
+    else if (pick === 'screech') { this.go('screech', 0.6); shout({ x: this.x, y: this.y + 7, z: this.z }, this.id === 'lago' ? '¡GROAAR!' : '¡IIIIIIH!', 'bad'); }
+    else if (pick === 'summon') { this.summonCd = 22; this.go('summon', 0.9); shout({ x: this.x, y: this.y + 7, z: this.z }, cfg.summonCry, 'bad'); }
     else if (pick === 'jump') { this.jx = P.x; this.jz = P.z; this.tele = telegraph({ x: P.x, z: P.z, r: 4, dur: 1.0 }); this.go('jump', 1.0); }
   }
   // Animación del jefe: cada estado marca una postura objetivo y las articulaciones la siguen con suavidad
   // (rápido en los golpes, lento al recuperarse), con respiración, balanceo al andar, codos y la cabeza siguiendo al jugador.
   pose(state, dt, move = 0) {
-    const m = this.model, g = m.group, cfg = this.cfg, now = performance.now() / 1000, P = G.P;
+    const m = this.model, g = m.group, cfg = this.cfg, now = performance.now() / 1000, P = this.tgt || G.P;
     if (m.lake) this.emerge = (this.emerge || 0) + ((state === 'sleep' ? 0 : 1) - (this.emerge || 0)) * Math.min(1, dt * 1.5); // sale del agua al despertar
     g.position.set(this.x, this.y + (this.jumpY || 0) + (this.hover || 0) + (m.lake ? lerp(-10, -0.3, this.emerge) : 0), this.z); g.rotation.y = this.yaw;
     placeBlob(this.blob, this.x, this.z, (this.jumpY || 0) + (this.hover || 0), !m.lake || this.emerge > 0.5);
@@ -305,3 +328,5 @@ class Boss {
 
 export function initBoss() { if (G.boss) { G.scene.remove(G.boss.model.group); G.scene.remove(G.boss.blob); removeTele(G.boss.tele); } G.boss = new Boss(); }
 export function updateBoss(dt) { if (G.boss) G.boss.update(dt); }
+NET.h.bs = m => { if (NET.guest && G.boss) G.boss.net = m.s; };
+NET.h.joinBoss = id => { if (G.boss) NET.sendTo(id, { t: 'bs', s: G.boss.snap() }); };

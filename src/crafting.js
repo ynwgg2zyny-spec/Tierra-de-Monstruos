@@ -1,6 +1,6 @@
 // Fabricación y campamento nómada
 import * as THREE from 'three';
-import { G, isNight } from './state.js';
+import { G, isNight, NET } from './state.js';
 import { RECIPES, STRUCTS, STATION_POS, ARENA_POS, UPGRADE2, UPGRADE3_PRICE, WEAPONS } from './data.js';
 import { heightAt, isWater, isWall, nearby, destroyObject } from './world.js';
 import { BIOMES, nextBiome, RAIL_COST, RAIL_PRICE, EXCHANGE } from './biomes.js';
@@ -45,7 +45,7 @@ export function buildRail() {
   const nx = nextBiome(G.biome); if (!nx || G.rails[G.biome]) return false;
   const c = costOf(RAIL_COST);
   if (!G.defeated || !hasAll(c) || money() < RAIL_PRICE) return false;
-  pay(c); addMoney(-RAIL_PRICE); G.rails[G.biome] = true;
+  pay(c); addMoney(-RAIL_PRICE); G.rails[G.biome] = true; NET.send({ t: 'rail', b: G.biome });
   toast(`¡Vía terminada! Ya puedes viajar en tren a ${BIOMES[nx].art}.`, 'good', 6); save(); return true;
 }
 // Cambiar otra moneda por la de aquí (con comisión)
@@ -96,14 +96,14 @@ export function buildStruct(id) {
     clearAround();
   } else if (!nearCamp()) { toast('Acércate a tu campamento para construir.', 'bad'); return false; }
   if (G.camp.parts[id]) return false;
-  pay(c); G.camp.parts[id] = true; rebuildCamp();
+  pay(c); G.camp.parts[id] = true; rebuildCamp(); tellCamp();
   toast(id === 'hoguera' ? '¡Campamento montado! Junto al fuego te curas y los animales no se acercan.' : `${s.n} construido.`, 'good', 5);
   save(); return true;
 }
 export function moveCampHere() {
   const err = canPlaceCamp(); if (err) { toast(err, 'bad'); return; }
   const P = G.P; G.camp.x = P.x + Math.sin(P.yaw) * 1.5; G.camp.z = P.z + Math.cos(P.yaw) * 1.5;
-  clearAround(); rebuildCamp(); toast('Has recogido el campamento y lo has montado aquí.', 'good'); save();
+  clearAround(); rebuildCamp(); tellCamp(); toast('Has recogido el campamento y lo has montado aquí.', 'good'); save();
 }
 export function cook(all) {
   const P = G.P; if (!G.camp?.parts.hoguera || !nearCamp()) return;
@@ -123,6 +123,10 @@ export function sleep() {
   toast(`Descansas hasta el amanecer. Día ${G.day}: vida y energía al máximo, heridas curadas. Tienes algo de hambre y sed.`, 'good', 6); save();
 }
 
+// Partida en grupo: el campamento y las vías son de todos
+const tellCamp = () => { if (NET.on) NET.send({ t: 'camp', c: G.camp }); };
+NET.h.camp = (m, from) => { G.camp = m.c; rebuildCamp(); if (NET.host) { NET.send(m, from); save(); } toast('El campamento del grupo ha cambiado.', 'good'); };
+NET.h.rail = (m, from) => { G.rails[m.b] = true; if (NET.host) { NET.send(m, from); save(); } toast('¡El grupo ha tendido la vía! Ya se puede viajar en tren al siguiente territorio.', 'good', 7); };
 // Despeja la vegetación donde se monta el campamento
 function clearAround() {
   for (const o of nearby(G.camp.x, G.camp.z, 6)) if (o.kind !== 'solid' && Math.hypot(o.x - G.camp.x, o.z - G.camp.z) < 5) destroyObject(o, 99999);

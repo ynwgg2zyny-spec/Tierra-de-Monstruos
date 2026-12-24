@@ -1,20 +1,22 @@
 // Arranque, menú y bucle principal
 import * as THREE from 'three';
-import { G } from './state.js';
+import { G, NET } from './state.js';
 import { CLASSES, SKINS, OUTFITS, STATION_POS, WEAPONS } from './data.js';
 import { buildWorld, updateWorld, updateNpcs, heightAt, merchant } from './world.js';
 import { initInput, took, resetInput } from './input.js';
-import { newPlayer, spawnPlayerModel, updatePlayer, cam } from './player.js';
+import { newPlayer, spawnPlayerModel, updatePlayer, cam, R } from './player.js';
 import { updateCombat, clearCombat } from './combat.js';
 import { initCreatures, updateCreatures, clearCreatures } from './creatures.js';
 import { initBoss, updateBoss } from './boss.js';
 import { initSky, updateSurvival } from './survival.js';
 import { rebuildCamp, updateCamp } from './crafting.js';
 import { initUI, updateHud, toast, openPause, sheetOpen } from './ui.js';
-import { save, loadSave, loadLook, saveLook } from './save.js';
+import { save, loadSave, loadLook, saveLook, loadChar, saveChar } from './save.js';
 import { BIOMES, biome } from './biomes.js';
 import { FXU } from './toon.js';
 import { renderScene } from './fx.js';
+import { initAuth, claimKey, canHost } from './auth.js';
+import { Net, hostGame, joinGame, updateNet, leaveGame, announceTravel } from './net.js';
 
 const $ = s => document.querySelector(s);
 const canvas = $('#game');
@@ -47,6 +49,8 @@ function ensureWorld(seed) {
 // Viajar en tren: se guarda la partida en el destino y se recarga la página
 function travelTo(id) {
   if (!BIOMES[id] || id === G.biome) return;
+  if (Net.role === 'guest') { toast('En una partida en grupo, el tren lo pone en marcha quien creó la sala.', 'bad', 5); return; }
+  if (Net.role === 'host') { announceTravel(); try { sessionStorage.setItem('tdm3d-host', Net.code); } catch (e) { } } // los demás viajan contigo
   save();
   G.camps[G.biome] = G.camp; G.bosses[G.biome] = G.defeated;
   G.biome = id; G.camp = G.camps[id] || null; G.defeated = !!G.bosses[id];
@@ -56,12 +60,25 @@ function travelTo(id) {
   location.reload();
 }
 
+// El personaje va por nombre: si ya hay uno guardado con el nombre escrito en el menú, se usa ese (con su mochila, armas y dinero).
+// s = partida guardada de este dispositivo. Devuelve el personaje, colocado junto a la estación si viene de otro mapa.
+// Partidas de antes de guardar por nombre: su personaje pasa a guardarse así, y el menú toma su nombre
+function migrate(s) { if (s && s.P && s.P.name && !loadChar(s.P.name)) { saveChar(s.P, s.seed, s.biome); G.look.name = s.P.name; saveLook(G.look); } }
+function charFor(s, seed, biomeId) {
+  migrate(s);
+  const c = loadChar(G.look.name);
+  const P = c ? c.P : newPlayer(G.look, { x: STATION_POS.x + 2, z: STATION_POS.z + 6 });
+  if (!c || c.seed !== seed || c.biome !== biomeId) { P.x = STATION_POS.x + 2; P.z = STATION_POS.z + 6; P.y = 0; }
+  if (!(P.hp > 0)) P.hp = P.maxHp * 0.6;
+  return P;
+}
 function startNew() {
   const seed = (Math.random() * 1e9) | 0;
   if (worldSeed !== null && (worldSeed !== seed || G.biome !== 'jungla')) { try { sessionStorage.setItem('tdm3d-new', JSON.stringify(G.look)); } catch (e) { } location.reload(); return; }
   G.biome = 'jungla';
   ensureWorld(seed);
-  G.P = newPlayer(G.look, { x: STATION_POS.x + 2, z: STATION_POS.z + 6 });
+  const had = loadChar(G.look.name), keep = had && confirm(`Ya hay un personaje guardado que se llama ${had.P.name}.\n\nAceptar: empezar con él y con todo lo que tiene.\nCancelar: empezar de cero con ese nombre.`);
+  G.P = keep ? charFor(null, seed, 'jungla') : newPlayer(G.look, { x: STATION_POS.x + 2, z: STATION_POS.z + 6 });
   Object.assign(G, { camp: null, camps: {}, bosses: {}, rails: {}, time: 0.3, day: 1, weather: { rain: 0, target: 0, t: 120 }, defeated: false, stats: { gathered: 0, visited: false, kills: 0 }, lore: { tele: [], notes: {}, bounty: {}, sheriff: false, talk: 0 }, camMode: 'third' });
   begin();
   toast(BIOMES.jungla.welcome, '', 6);
@@ -72,22 +89,59 @@ function startContinue(travelled = false) {
   const s = loadSave(); if (!s) return startNew();
   G.biome = s.biome;
   if (!ensureWorld(s.seed)) return;
-  Object.assign(G, { P: s.P, camps: s.camps || {}, bosses: s.bosses || {}, rails: s.rails || {}, time: s.time, day: s.day, weather: s.weather, stats: s.stats, lore: Object.assign({ tele: [], notes: {}, bounty: {}, sheriff: false, talk: 0 }, s.lore || {}), camMode: s.camMode || 'third' });
+  Object.assign(G, { P: charFor(s, s.seed, s.biome), camps: s.camps || {}, bosses: s.bosses || {}, rails: s.rails || {}, time: s.time, day: s.day, weather: s.weather, stats: s.stats, lore: Object.assign({ tele: [], notes: {}, bounty: {}, sheriff: false, talk: 0 }, s.lore || {}), camMode: s.camMode || 'third' });
   G.camp = G.camps[G.biome] || null; G.defeated = !!G.bosses[G.biome];
   begin();
   if (travelled) { toast(`Llegas en tren a ${biome().art}.`, 'good', 4); setTimeout(() => toast(biome().welcome, '', 7), 2500); }
   else toast(`Continúas en el día ${G.day} · ${biome().n}.`, 'good');
 }
 function begin() {
-  clearCreatures(); clearCombat(); resetInput();
+  clearCreatures(); clearCombat(); resetInput(); R.dead = R.down = 0;
   spawnPlayerModel(); rebuildCamp(); initBoss();
   cam.yaw = 0; G.P.yaw = Math.PI; // de cara a la estación
   G.mode = 'play'; G.paused = false;
   $('#menu').hidden = true; $('#hud').hidden = false;
   $('#btnSkill').innerHTML = CLASSES[G.P.cls].skill.replace(' ', '<br>');
   applyQuality();
+  // partida en grupo: crear la sala si se pidió desde el menú (o volver a abrirla tras viajar en tren)
+  let h = null; try { h = sessionStorage.getItem('tdm3d-host'); sessionStorage.removeItem('tdm3d-host'); } catch (e) { }
+  if (h && !G.guest && canHost()) hostGame(h === '1' ? null : h).then(c => toast(`Partida en grupo abierta. Código de sala: ${c}`, 'good', 14)).catch(() => toast('No se ha podido abrir la sala. Comprueba la conexión a internet.', 'bad', 8));
+}
+
+/* ---------------- Partida en grupo ---------------- */
+Net.onJoin = n => toast(`${n} se ha unido a la partida.`, 'good', 5);
+Net.onLeave = n => toast(`${n} ha salido de la partida.`, '', 5);
+let netTravel = false;
+const rejoinSoon = code => { try { sessionStorage.setItem('tdm3d-join', code); } catch (e) { } setTimeout(() => location.reload(), 1800); };
+Net.onTravel = () => { if (netTravel) return; netTravel = true; save(); toast('El tren sale hacia otro territorio…', 'good', 4); rejoinSoon(Net.code); };
+Net.onLost = () => {
+  if (netTravel || G.mode !== 'play') return;
+  const code = Net.code; toast('Se ha cortado la conexión con la sala. Intentando volver…', 'bad', 6);
+  joinGame(code, { name: G.P.name, cls: G.P.cls, skin: G.P.skin, outfit: G.P.outfit }, 20).then(w => {
+    if (w.seed !== G.seed || w.biome !== G.biome) { netTravel = true; save(); rejoinSoon(code); } else toast('Conexión recuperada.', 'good');
+  }).catch(() => { toast('No se ha podido volver a la sala. Quien la creó puede haber salido.', 'bad', 9); save(); quitToMenu(); });
+};
+// Unirse a la sala de otro jugador: se carga su mapa y se entra con el personaje propio
+async function startGuest(code) {
+  const s = loadSave(), msg = $('#netMsg'); migrate(s);
+  const mine = loadChar(G.look.name), src = mine ? mine.P : G.look;
+  msg.textContent = `Conectando con la sala ${code}…`;
+  let w;
+  try { w = await joinGame(code, { name: src.name, cls: src.cls, skin: src.skin, outfit: src.outfit }); }
+  catch (e) { msg.textContent = e && e.type === 'auth' ? `La sala ${code} no la ha creado el anfitrión del juego, así que no se puede entrar.` : e && e.type === 'full' ? `La sala ${code} está completa (máximo 4 jugadores).` : `No se ha encontrado la sala ${code}. Comprueba el código y que quien la creó siga dentro.`; return false; }
+  msg.textContent = '';
+  G.biome = w.biome; ensureWorld(w.seed);
+  const P = mine ? mine.P : newPlayer(G.look, { x: 0, z: 0 });
+  G.soloPos = mine ? { x: P.x, y: P.y, z: P.z } : { x: STATION_POS.x + 2, y: 0, z: STATION_POS.z + 6 }; // su sitio en su propia partida no se toca
+  P.x = STATION_POS.x + 2 + Net.id * 1.3; P.z = STATION_POS.z + 6; P.y = 0; if (!(P.hp > 0)) P.hp = P.maxHp * 0.6;
+  Object.assign(G, { P, guest: true, camps: {}, bosses: w.bosses || {}, rails: w.rails || {}, time: w.time, day: w.day, weather: w.weather, stats: (s && s.stats) || { gathered: 0, visited: false, kills: 0 }, lore: Object.assign({ tele: [], notes: {}, bounty: {}, sheriff: false, talk: 0 }, (s && s.lore) || {}), camMode: (s && s.camMode) || 'third' });
+  G.camp = w.camp || null; G.defeated = !!w.defeated; // el campamento es el del grupo
+  begin();
+  toast(`Te has unido a la sala ${code} · ${biome().n}.`, 'good', 6);
+  return true;
 }
 function quitToMenu() {
+  leaveGame(); G.guest = false;
   G.mode = 'menu'; G.paused = true; $('#hud').hidden = true; $('#menu').hidden = false; refreshMenu();
 }
 
@@ -99,6 +153,7 @@ function refreshMenu() {
   $('#swSkin').innerHTML = SKINS.map(c => `<button style="--c:${c}" data-skin="${c}" class="${L.skin === c ? 'on' : ''}" aria-label="Piel"></button>`).join('');
   $('#swOutfit').innerHTML = OUTFITS.map(c => `<button style="--c:${c}" data-outfit="${c}" class="${L.outfit === c ? 'on' : ''}" aria-label="Ropa"></button>`).join('');
   $('#btnCont').hidden = !loadSave();
+  $('#btnHost').hidden = !canHost(); $('#grpNote').textContent = canHost() ? 'De 2 a 4 jugadores, cada uno con su dispositivo. Crea la partida y di el código de 4 letras a los demás.' : 'Escribe el código de 4 letras que te dé quien organiza la partida.';
   drawPreview();
 }
 function drawPreview() {
@@ -162,6 +217,7 @@ function drawPreview() {
   rect(acc, 0, 6, 44, 7);
   g.restore();
 }
+function authMsg(r) { refreshMenu(); if (r === 'new') $('#netMsg').textContent = 'Clave de anfitrión activada: este dispositivo ya puede crear partidas en grupo.'; if (r === 'bad') $('#netMsg').textContent = 'La clave de anfitrión no es correcta.'; }
 function initMenu() {
   const saved = loadLook(); if (saved) Object.assign(G.look, saved);
   $('#menu').addEventListener('click', e => {
@@ -172,20 +228,25 @@ function initMenu() {
   $('#nameIn').addEventListener('input', e => { G.look.name = e.target.value.trim() || 'Explorador'; saveLook(G.look); });
   $('#btnNew').addEventListener('click', () => { if (loadSave() && !confirm('¿Empezar una partida nueva? Se perderá la actual.')) return; startNew(); });
   $('#btnCont').addEventListener('click', () => startContinue());
+  // partida en grupo
+  $('#btnHost').addEventListener('click', () => { try { sessionStorage.setItem('tdm3d-host', '1'); } catch (e) { } startContinue(); });
+  const goJoin = () => { const c = $('#codeIn').value.toUpperCase().replace(/[^A-Z]/g, ''); if (c.length !== 4) { $('#netMsg').textContent = 'Escribe las 4 letras del código de sala.'; return; } try { sessionStorage.setItem('tdm3d-join', c); } catch (e) { } location.reload(); };
+  $('#codeIn').addEventListener('paste', async e => { const t = (e.clipboardData || { getData: () => '' }).getData('text'); if (t.trim().length < 40) return; e.preventDefault(); authMsg(await claimKey(t) ? 'new' : 'bad'); });
+  $('#btnJoin').addEventListener('click', goJoin); $('#codeIn').addEventListener('keydown', e => { if (e.key === 'Enter') goJoin(); });
   refreshMenu();
 }
 
 /* ---------------- Bucle ---------------- */
 let last = performance.now(), saveT = 20, worldT = 0, menuA = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
+function frame(now) { requestAnimationFrame(frame); tick(now); }
+function tick(now) {
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!G.paused || G.mode !== 'play') FXU.time.value += dt;
   if (G.mode === 'play') {
     if (took('menu') && !sheetOpen()) openPause();
-    if (!G.paused) {
+    if (!G.paused || NET.on) { // en grupo el mundo no se detiene al abrir un menú (las fieras dejan en paz a quien lo tiene abierto)
       let wdt = dt; if (G.hitstop > 0) { G.hitstop -= dt; wdt = dt * 0.08; }
-      updatePlayer(wdt); updateCreatures(wdt); updateBoss(wdt); updateCombat(wdt); updateSurvival(wdt); updateCamp(wdt);
+      if (!G.paused || R.dead > 0) updatePlayer(wdt); updateCreatures(wdt); updateBoss(wdt); updateCombat(wdt); updateSurvival(wdt); updateCamp(wdt);
       worldT -= dt; if (worldT <= 0) { worldT = 0.5; updateWorld(0.5); }
       G.shake = Math.max(0, G.shake - dt * 2.2);
       saveT -= dt; if (saveT <= 0) { saveT = 20; save(); }
@@ -195,20 +256,22 @@ function frame(now) {
     menuA += dt * 0.05; const x = STATION_POS.x + Math.cos(menuA) * 26, z = STATION_POS.z + Math.sin(menuA) * 26;
     camera.position.set(x, heightAt(x, z) + 9, z); camera.lookAt(STATION_POS.x, heightAt(STATION_POS.x, STATION_POS.z) + 2, STATION_POS.z);
   }
-  if (worldSeed !== null) { if (!G.paused || G.mode !== 'play') updateNpcs(dt); renderScene(renderer, scene, camera); }
+  if (worldSeed !== null) { if (!G.paused || G.mode !== 'play') updateNpcs(dt); updateNet(dt); renderScene(renderer, scene, camera); }
 }
 
 /* ---------------- Inicio ---------------- */
-initInput(canvas); initMenu();
+const auth = await initAuth(); initInput(canvas); initMenu(); authMsg(auth);
 initUI({ onQuit: quitToMenu, onTravel: travelTo, onQuality: () => { G.quality = G.quality === 'high' ? 'low' : 'high'; try { localStorage.setItem('tdm3d-quality', G.quality); } catch (e) { } applyQuality(); } });
 resize();
 // mundo de fondo para el menú (o partida nueva tras recargar)
-let pendingNew = null, travelling = null;
-try { pendingNew = JSON.parse(sessionStorage.getItem('tdm3d-new') || 'null'); sessionStorage.removeItem('tdm3d-new'); travelling = sessionStorage.getItem('tdm3d-travel'); sessionStorage.removeItem('tdm3d-travel'); } catch (e) { }
+let pendingNew = null, travelling = null, joinCode = null;
+try { pendingNew = JSON.parse(sessionStorage.getItem('tdm3d-new') || 'null'); sessionStorage.removeItem('tdm3d-new'); travelling = sessionStorage.getItem('tdm3d-travel'); sessionStorage.removeItem('tdm3d-travel'); joinCode = sessionStorage.getItem('tdm3d-join'); sessionStorage.removeItem('tdm3d-join'); } catch (e) { }
 const s0 = loadSave();
-if (pendingNew) { Object.assign(G.look, pendingNew); startNew(); }
+const menuWorld = () => { G.biome = s0 ? s0.biome : 'jungla'; ensureWorld(s0 ? s0.seed : 12345); applyQuality(); };
+if (joinCode) startGuest(joinCode).then(ok => { if (!ok) menuWorld(); });
+else if (pendingNew) { Object.assign(G.look, pendingNew); startNew(); }
 else if (travelling && s0) startContinue(true);
-else { G.biome = s0 ? s0.biome : 'jungla'; ensureWorld(s0 ? s0.seed : 12345); applyQuality(); }
+else menuWorld();
 requestAnimationFrame(frame);
 $('#loading').hidden = true;
-window.__tdm = { G, R: (await import('./player.js')).R }; // ayuda de depuración
+window.__tdm = { G, NET, tick, R: R }; // ayuda de depuración

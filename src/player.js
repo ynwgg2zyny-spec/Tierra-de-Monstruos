@@ -1,13 +1,13 @@
 // Jugador: movimiento, cámara 1ª/3ª persona, esquiva, ataques, acciones y habilidades
 import * as THREE from 'three';
-import { G, isNight } from './state.js';
+import { G, NET, isNight } from './state.js';
 import { input, took, keyLook } from './input.js';
 import { CLASSES, WEAPONS, STATION_POS, WORLD, ARMORS, WEAPON_LVL, RES, TROPHIES, GUNS } from './data.js';
 import { biome, COINS, coinName } from './biomes.js';
 import { buildHumanoid, setWeapon, setArmor, animHumanoid, flash } from './models.js';
 import { makeBlob } from './toon.js';
 import { heightAt, floorAt, SWIM_DEPTH, placeBlob, collide, nearby, hitObject, isWater, waterDepth, merchant, objKindName, sheriff, rosa, notePos } from './world.js';
-import { enemies, damageEnemy, spawnArrow, spawnBullet, spawnTnt, muzzleFx, burst, floatText, shockwaveFx, playerDied, finishDeath, dust } from './combat.js';
+import { enemies, damageEnemy, spawnArrow, spawnBullet, spawnTnt, shotFx, burst, floatText, shockwaveFx, playerDied, finishDeath, dust } from './combat.js';
 import { alertNoise } from './creatures.js';
 import { toast, openStation, openCamp, openBag, openSheriff, openNote, openRosa, sendTelegram } from './ui.js';
 import { drink, eatBest, drinkAny } from './survival.js';
@@ -43,7 +43,7 @@ const armorSt = () => (G.P.armor ? ARMORS[G.P.armor].st : 1); // energía extra 
 export const R = { model: null, iframes: 0, roll: 0, rollX: 0, rollZ: 0, atk: null, charge: 0, cd: 0, lock: null, walk: 0, stDelay: 0,
   harvCd: 0, skillCd: 0, sprintT: 0, doubleT: 0, powerHit: false, hurtT: 0, ctx: null, moveX: 0, moveZ: 0, speed: 0,
   air: false, vy: 0, plunge: false, reloadT: 0, reloadDur: 1, reloadGun: null, aimT: 0, autoReload: 0,
-  comboN: 0, comboT: 0, tnt: null, swim: false, dirF: 1, dirS: 0, dead: 0, gest: null, dustT: 0, atkHeld: false, pressShot: false, blob: null };
+  comboN: 0, comboT: 0, tnt: null, swim: false, dirF: 1, dirS: 0, dead: 0, down: 0, revN: 0, revId: -1, revAt: 0, gest: null, dustT: 0, atkHeld: false, pressShot: false, blob: null };
 const DUST = { jungla: '#b7a585', desierto: '#e3cc94', montanas: '#eef2f5', lagos: '#a89a78', cuevas: '#6a6478' };
 const dustCol = () => DUST[biome().terrain] || DUST.jungla;
 function gesture(k, dur) { if (!R.atk && R.roll <= 0 && !R.air) R.gest = { k, t: 0, dur }; }
@@ -83,8 +83,14 @@ function camVectors() {
 export function updatePlayer(dt) {
   const P = G.P, m = R.model, cl = C();
   if (R.dead > 0) { // derrotado: cae al suelo y, un momento después, despierta en el campamento
-    const d0 = R.dead; R.dead -= dt; R.iframes = 1;
-    if (d0 >= 0.75 && R.dead < 0.75) { const f = document.getElementById('fade'); if (f) { f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); } } // la pantalla se oscurece antes de despertar input.lookX = input.lookY = 0; R.air = false; R.roll = 0; R.gest = null;
+    const d0 = R.dead; R.dead -= dt; R.iframes = 1; P.hp = 0; R.hurtT = 0;
+    if (R.down > 0) { // caído, esperando a que un compañero lo reanime
+      R.down -= dt;
+      if (took('giveup') || !NET.players().some(p => p.alive)) R.down = 0; else if (R.down > 0) R.dead = Math.max(R.dead, 0.8);
+      input.taps.clear();
+    }
+    if (d0 >= 0.75 && R.dead < 0.75) { const f = document.getElementById('fade'); if (f) { f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); } } // la pantalla se oscurece antes de despertar
+    input.lookX = input.lookY = 0; R.air = false; R.roll = 0; R.gest = null;
     P.y = Math.max(floorAt(P.x, P.z), P.y - 12 * dt);
     m.group.position.set(P.x, P.y, P.z); m.group.visible = G.camMode === 'third';
     m.hurt = 0; m.swim = false; m.reload = -1; m.gest = null; m.deadK = Math.max(0.01, (1.6 - R.dead) / 0.6);
@@ -295,7 +301,7 @@ function fireGun(w) {
     const ddx = dx * ca + dz * sa, ddz = -dx * sa + dz * ca, ddy = dy + rnd(-spread, spread) * 0.5;
     spawnBullet(muzzle, { x: ddx, y: ddy, z: ddz }, weaponDmg(id) * C().dmg * gunMul() * (i === 0 ? consumePower() : 1), w.reach, { kb: id === 'escopeta' });
   }
-  muzzleFx(muzzle, { x: dx, y: dy, z: dz }, id === 'revolver' ? 1 : 1.6);
+  shotFx(muzzle, { x: dx, y: dy, z: dz }, id === 'revolver' ? 1 : 1.6);
   G.shake = Math.max(G.shake, id === 'revolver' ? 0.1 : 0.22);
   alertNoise(P.x, P.z, w.noise);
   if (P.mag[id] === 0 && P.inv[w.ammo] > 0) R.autoReload = 0.35;
@@ -385,6 +391,7 @@ const VERB = { arbol: 'Talar', gigante: 'Talar', banano: 'Coger fruta', helecho:
 const TREES = ['arbol', 'gigante', 'palmera', 'pino', 'sauce', 'setaGigante'], PLANTS = ['helecho', 'matorral', 'hierbaAlta', 'juncos', 'musgo'];
 function context() {
   const P = G.P;
+  for (const p of NET.players()) if (p.down && Math.hypot(P.x - p.x, P.z - p.z) < 2.4) return { type: 'revive', p, label: 'Reanimar' };
   const dSh = sheriff ? Math.hypot(P.x - sheriff.group.position.x, P.z - sheriff.group.position.z) : 99;
   const dMe = merchant ? Math.hypot(P.x - merchant.group.position.x, P.z - merchant.group.position.z) : 99;
   if (dSh < 3 && dSh < dMe) return { type: 'sheriff', label: 'Sheriff' };
@@ -407,6 +414,14 @@ function context() {
 }
 function doAction() {
   const c = R.ctx, P = G.P; if (!c || !c.type) return;
+  if (c.type === 'revive') { // mantener Acción unos 2 segundos junto al compañero
+    const now = performance.now(); if (R.revId !== c.p.id || now - R.revAt > 2500) R.revN = 0;
+    R.revId = c.p.id; R.revAt = now; R.revN++; R.harvCd = 0.5; P.yaw = Math.atan2(c.p.x - P.x, c.p.z - P.z); gesture('kneel', 1.1);
+    if (R.revN < 5) { floatText({ x: c.p.x, y: c.p.y + 1, z: c.p.z }, `Reanimando ${R.revN * 20}%`, 'good'); return; }
+    R.revN = 0; input.act = false; R.harvCd = 1.2; toast(`Has reanimado a ${c.p.name}.`, 'good');
+    const m = { t: 'revive', to: c.p.id, by: P.name }; if (NET.host) NET.sendTo(c.p.id, m); else NET.send(m);
+    return;
+  }
   if (c.type === 'station') { input.act = false; G.stats.visited = true; openStation(); return; }
   if (c.type === 'camp') { input.act = false; openCamp(); return; }
   if (c.type === 'sheriff') { input.act = false; G.stats.visited = true; openSheriff(); return; }
@@ -471,11 +486,18 @@ export function cycleAmmo() {
 
 export function playerHurtFx() { R.hurtT = 0.3; }
 
+NET.h.revive = m => {
+  if (NET.host && m.to !== 0) { NET.sendTo(m.to, m); return; } // de un invitado a otro: pasa por el anfitrión
+  if (!(R.down > 0)) return; const P = G.P;
+  R.down = R.dead = 0; R.iframes = 2; R.model.deadK = 0; input.taps.clear(); P.hp = P.maxHp * 0.4; P.stamina = 60;
+  P.status.veneno = P.status.sangrado = 0; P.hunger = Math.max(P.hunger, 15); P.thirst = Math.max(P.thirst, 15); P.temp = clamp(P.temp, 25, 74);
+  toast(`${m.by} te ha reanimado.`, 'good', 4);
+};
 export function respawn() {
   const P = G.P, at = G.camp || { x: STATION_POS.x + 2, z: STATION_POS.z - 3 };
   const lost = Math.floor(money() * 0.3);
   P.x = at.x + 1.5; P.z = at.z + 1.5; P.hp = P.maxHp * 0.6; P.hunger = Math.max(P.hunger, 50); P.thirst = Math.max(P.thirst, 50);
   P.temp = 50; P.status.veneno = P.status.sangrado = 0; addMoney(-lost); P.stamina = 100;
-  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; R.reloadT = 0; R.dead = 0; R.gest = null; R.iframes = 1.5; R.tnt = null; R.charge = 0; R.comboT = 0; P.y = floorAt(P.x, P.z);
+  R.lock = null; R.atk = null; R.roll = 0; R.air = false; R.vy = 0; R.plunge = false; R.reloadT = 0; R.dead = R.down = 0; R.gest = null; R.iframes = 1.5; R.tnt = null; R.charge = 0; R.comboT = 0; P.y = floorAt(P.x, P.z);
   toast(`Has caído… Despiertas en ${G.camp ? 'tu campamento' : 'la estación'}${lost ? ` y has perdido ${lost} de ${coinLabel()}` : ''}.`, 'bad', 5);
 }

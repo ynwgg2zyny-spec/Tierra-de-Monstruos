@@ -11,30 +11,32 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-  "./src/biomes.js": "./src/biomes.js?v=9",
-  "./src/boss.js": "./src/boss.js?v=9",
-  "./src/combat.js": "./src/combat.js?v=9",
-  "./src/crafting.js": "./src/crafting.js?v=9",
-  "./src/creatures.js": "./src/creatures.js?v=9",
-  "./src/data.js": "./src/data.js?v=9",
-  "./src/fx.js": "./src/fx.js?v=9",
-  "./src/input.js": "./src/input.js?v=9",
-  "./src/lore.js": "./src/lore.js?v=9",
-  "./src/main.js": "./src/main.js?v=9",
-  "./src/models.js": "./src/models.js?v=9",
-  "./src/noise.js": "./src/noise.js?v=9",
-  "./src/player.js": "./src/player.js?v=9",
-  "./src/save.js": "./src/save.js?v=9",
-  "./src/state.js": "./src/state.js?v=9",
-  "./src/survival.js": "./src/survival.js?v=9",
-  "./src/toon.js": "./src/toon.js?v=9",
-  "./src/ui.js": "./src/ui.js?v=9",
-  "./src/world.js": "./src/world.js?v=9"
+  "./src/biomes.js": "./src/biomes.js?v=10",
+  "./src/boss.js": "./src/boss.js?v=10",
+  "./src/combat.js": "./src/combat.js?v=10",
+  "./src/crafting.js": "./src/crafting.js?v=10",
+  "./src/creatures.js": "./src/creatures.js?v=10",
+  "./src/data.js": "./src/data.js?v=10",
+  "./src/fx.js": "./src/fx.js?v=10",
+  "./src/input.js": "./src/input.js?v=10",
+  "./src/lore.js": "./src/lore.js?v=10",
+  "./src/main.js": "./src/main.js?v=10",
+  "./src/models.js": "./src/models.js?v=10",
+  "./src/net.js": "./src/net.js?v=10",
+  "./src/auth.js": "./src/auth.js?v=10",
+  "./src/noise.js": "./src/noise.js?v=10",
+  "./src/player.js": "./src/player.js?v=10",
+  "./src/save.js": "./src/save.js?v=10",
+  "./src/state.js": "./src/state.js?v=10",
+  "./src/survival.js": "./src/survival.js?v=10",
+  "./src/toon.js": "./src/toon.js?v=10",
+  "./src/ui.js": "./src/ui.js?v=10",
+  "./src/world.js": "./src/world.js?v=10"
 } }
 </script>
 </head>
@@ -63,6 +65,7 @@
   <div class="hud-tr">
     <canvas id="mini" width="200" height="200"></canvas>
     <div class="clock" id="clock"></div>
+    <div class="clock" id="netChip" hidden></div>
     <div class="objective" id="objective"></div>
   </div>
   <div id="bossbar" hidden><div class="bb-top"><span>Gorila gigante</span><em id="bossPhase">Fase 1</em></div><div class="track"><i id="bossI"></i><s style="left:33%"></s><s style="left:66%"></s></div></div>
@@ -79,6 +82,7 @@
   </div>
 </div>
 
+<div id="downBox" hidden><b>Has caído</b><p>Un compañero puede reanimarte: <span id="downT">30</span> s</p><button data-btn="giveup">Despertar en el campamento</button></div>
 <div id="fade"></div>
 <div id="bossIntro" hidden><small>Guardián de la Jungla</small><b>Gorila gigante</b></div>
 <div id="toasts" aria-live="polite"></div>
@@ -104,6 +108,13 @@
       <button class="big alt" id="btnCont" hidden>Continuar partida</button>
       <button class="big" id="btnNew">Nueva partida</button>
     </div>
+    <section class="card" aria-label="Partida en grupo">
+      <h3>Jugar en grupo</h3>
+      <p class="note" id="grpNote"></p>
+      <button class="big alt" id="btnHost" hidden>Crear partida en grupo</button>
+      <div class="joinrow"><input id="codeIn" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Código" aria-label="Código de sala"><button class="big alt" id="btnJoin">Unirse</button></div>
+      <p class="note" id="netMsg" aria-live="polite"></p>
+    </section>
     <details>
       <summary>Cómo se juega</summary>
       <ul>
@@ -127,6 +138,6 @@
 </div>
 <div id="loading">Cargando…</div>
 <script>try { const t = sessionStorage.getItem('tdm3d-travel'); if (t) document.getElementById('loading').textContent = 'Viajando en tren a ' + t + '…'; } catch (e) { }</script>
-<script type="module" src="./src/main.js?v=9"></script>
+<script type="module" src="./src/main.js?v=10"></script>
 </body>
 </html>

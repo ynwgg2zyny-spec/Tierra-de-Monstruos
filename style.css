@@ -159,3 +159,17 @@ details ul{margin:10px 0 0;padding-left:18px;color:var(--muted);line-height:1.5;
 details li b{color:var(--text)}
 .proto{font-size:12.5px;color:var(--muted);line-height:1.45}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* Partida en grupo */
+.joinrow{display:flex;gap:8px;margin-top:8px}
+.joinrow input{flex:1;min-width:0;box-sizing:border-box;background:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--text);font-family:var(--ui);font-size:20px;font-weight:700;letter-spacing:.3em;text-transform:uppercase;text-align:center}
+.joinrow .big{flex:1}
+#btnHost{width:100%}
+.ptag{position:fixed;left:0;top:0;z-index:5;pointer-events:none;font:700 12px var(--ui);color:#fff;background:rgba(16,21,26,.72);border:1px solid rgba(111,195,255,.7);border-radius:7px;padding:1px 7px;white-space:nowrap;will-change:transform}
+#netChip{color:#6fc3ff}
+#btnHost[hidden]{display:none}
+.ptag.down{border-color:#ff5a4a;color:#ffd0c8}
+.gv{display:flex;gap:6px;flex-shrink:0}
+#downBox{position:fixed;left:50%;top:26%;transform:translateX(-50%);z-index:30;text-align:center;font-family:var(--ui);color:var(--text);background:rgba(16,21,26,.86);border:1px solid #ff5a4a;border-radius:14px;padding:12px 18px;max-width:80vw}
+#downBox[hidden]{display:none}
+#downBox b{font-size:20px}#downBox p{margin:6px 0 10px;font-size:15px}
+#downBox button{font:700 14px var(--ui);color:var(--text);background:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:44px;touch-action:none}

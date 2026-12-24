@@ -1,21 +1,22 @@
 // Fauna de cada territorio (ver BIOMES.spawn / terr): ladrones, agresivos, acechadores, territoriales y presas
-import { G, isNight } from './state.js';
+import { G, isNight, NET } from './state.js';
 import { CREATURES, STATION_POS, ARENA_POS } from './data.js';
 import { biome } from './biomes.js';
 import { buildCat, buildMonkey, buildQuad, buildBug, buildSnake, buildBat, buildFrog, animCreature, flash, buildHumanoid, animHumanoid, setWeapon } from './models.js';
 import { heightAt, collide, isWater, isWall, placeBlob } from './world.js';
 import { makeBlob } from './toon.js';
 import { addMoney, coinLabel } from './player.js';
-import { hurtPlayer, floatText, telegraph, removeTele, dotTick, spawnBullet, muzzleFx } from './combat.js';
+import { floatText, telegraph, removeTele, dotTick, spawnBullet, muzzleFx, pickTarget, hitTarget, shout } from './combat.js';
 import { toast } from './ui.js';
 import { mulberry32, angDiff, irnd, rnd } from './noise.js';
 
-let spawnT = 0, tigerHomes = [];
+let spawnT = 0, tigerHomes = [], nidN = 0, snapT = 0;
+const r1 = n => Math.round(n * 10) / 10, r2 = n => Math.round(n * 100) / 100;
 
 class Creature {
   constructor(type, x, z, extra = {}) {
     this.type = type; this.def = CREATURES[type]; Object.assign(this, extra);
-    this.x = x; this.z = z; this.y = heightAt(x, z); this.yaw = Math.random() * 6.28;
+    this.x = x; this.z = z; this.y = heightAt(x, z); this.yaw = Math.random() * 6.28; if (!this.nid) this.nid = ++nidN;
     this.r = this.def.r; this.h = this.def.h || 0.9; this.fly = this.def.fly || 0;
     this.hp = this.maxHp = this.def.hp; this.state = 'wander'; this.t = 0; this.walk = 0;
     this.wx = x; this.wz = z; this.flashT = 0; this.bleed = 0; this.kx = 0; this.kz = 0; this.aggro = false; this.alpha = 1;
@@ -39,17 +40,37 @@ class Creature {
   }
   die() {
     this.dead = true; this.deadT = 1.2; removeTele(this.tele);
-    const P = G.P, d = this.def; let txt = [];
-    for (const [k, v] of Object.entries(d.drops)) { P.inv[k] += v; txt.push(`+${v} ${k}`); }
-    const j = Math.round(irnd(d.coin[0], d.coin[1]) * (P.cls === 'cazador' ? 1.5 : 1));
-    if (j) { addMoney(j); txt.push(`+${j} ${coinLabel()}`); }
-    G.stats.kills++;
-    if (txt.length) floatText({ x: this.x, y: this.y + 1.2, z: this.z }, txt.join('  '), 'good');
+    loot(this.type, this.x, this.y, this.z);
+    if (NET.host) NET.send({ t: 'loot', ty: this.type, x: r1(this.x), y: r1(this.y), z: r1(this.z) }); // en grupo, el botín es para todos
     if (this.home) this.home.respawn = 150;
   }
-  update(dt) {
-    const P = G.P, m = this.model;
-    if (this.dead) {
+  // Invitado: el animal lo mueve el anfitrión; aquí solo se dibuja siguiendo lo que llega
+  puppet(dt) {
+    const m = this.model, s = this.net;
+    if (this.dead) return this.fall(dt);
+    this.flashT -= dt; if (!s) return;
+    const k = 1 - Math.exp(-12 * dt);
+    if (Math.hypot(s[2] - this.x, s[4] - this.z) > 9) { this.x = s[2]; this.z = s[4]; this.gy = s[3]; }
+    this.x += (s[2] - this.x) * k; this.z += (s[4] - this.z) * k; this.gy = (this.gy ?? s[3]) + (s[3] - (this.gy ?? s[3])) * k; this.yaw += angDiff(this.yaw, s[5]) * k;
+    this.y = this.fly ? this.gy : heightAt(this.x, this.z);
+    if (this.state === 'wind' && s[6] === 'recover' && this.human) this.atkT = 0.3;
+    this.state = s[6]; this.hp = s[7]; if (s[8] && this.flashT <= 0) this.flashT = 0.12;
+    const pose = s[9] || null, spd = s[10]; this.walk += dt * spd * 2.2; this.alpha = s[11];
+    m.group.position.set(this.x, this.gy, this.z); m.group.rotation.y = this.yaw;
+    placeBlob(this.blob, this.x, this.z, this.fly ? this.gy - heightAt(this.x, this.z) : 0, this.alpha > 0.5);
+    m.hurt = this.flashT;
+    if (this.human) { this.atkT = (this.atkT || 0) - dt; animHumanoid(m, this.walk * 0.7, Math.min(1, spd / 4), this.atkT > 0 ? 1 - this.atkT / 0.3 : s[12] ? 0.99 : -1, false, 0); }
+    else animCreature(m, this.walk, Math.min(1, spd / 3), pose);
+    flash(m, this.flashT > 0 ? 1 : pose === 'wind' ? 0.45 : 0, this.flashT > 0 ? 0xffffff : 0xff6a20);
+    if (this.def.stealth) { for (const mt of m.mats) mt.opacity = this.alpha; m.outline.uniforms.opacity.value = this.alpha * this.alpha; m.outline.visible = this.alpha > 0.25; }
+  }
+  snap() {
+    return [this.nid, this.type, r1(this.x), r2(this.model.group.position.y), r1(this.z), r2(this.yaw), this.dead ? 'dead' : this.state, Math.round(this.hp), this.flashT > 0 ? 1 : 0,
+      this.poseN || 0, r1(this.spdN || 0), r2(this.alpha), this.aimN ? 1 : 0, this.summoned ? 1 : 0];
+  }
+  fall(dt) {
+    const m = this.model;
+    {
       // cae de lado con un pequeño rebote, encoge las patas y luego se hunde
       this.deadT -= dt; const k = 1.2 - this.deadT, x = Math.min(1, k / 0.5) - 1;
       placeBlob(this.blob, this.x, this.z, 0, k < 0.75);
@@ -57,8 +78,12 @@ class Creature {
       m.hurt = 0;
       if (this.human) { m.deadK = Math.max(0.01, k / 0.55); animHumanoid(m, this.walk, 0, -1, false, 0); } // el forajido se desploma de espaldas
       else { m.group.rotation.z = Math.PI / 2 * (1 + 2.7 * x * x * x + 1.7 * x * x); animCreature(m, this.walk, 0, 'dead'); }
-      if (this.deadT <= 0) this.remove = true; return;
+      if (this.deadT <= 0) this.remove = true;
     }
+  }
+  update(dt) {
+    const P = this.tgt = pickTarget(this), m = this.model;
+    if (this.dead) return this.fall(dt);
     this.flashT -= dt; this.t -= dt;
     if (this.bleed > 0) { this.bleed -= dt; this.hp -= 3 * dt; if (this.hp <= 0) return this.die(); }
     const dot = dotTick(this, dt); if (dot) { this.hp -= dot; if (this.hp <= 0) return this.die(); }
@@ -81,10 +106,10 @@ class Creature {
         if (this.t <= 0 || Math.hypot(this.wx - this.x, this.wz - this.z) < 1) { this.t = rnd(2, 6); const a = rnd(0, 6.28), rr = rnd(3, 10); this.wx = this.x + Math.cos(a) * rr; this.wz = this.z + Math.sin(a) * rr; if (this.home) { this.wx = this.home.x + Math.cos(a) * 8; this.wz = this.home.z + Math.sin(a) * 8; } }
         tx = this.wx; tz = this.wz; spd = this.def.spd * 0.3;
         if (beh === 'thief' && P.inv.fruta > 0 && d < 11 && !(this.stoleCd > 0)) this.state = 'steal';
-        if ((beh === 'aggr' || beh === 'gunman') && d < (this.def.aggroR || 18)) { this.state = 'chase'; if (beh === 'gunman' && !this.shout) { this.shout = true; floatText({ x: this.x, y: this.y + 2.2, z: this.z }, ['¡Ahí está!', '¡Manos arriba!', '¡Por el Cañón Rojo!'][irnd(0, 2)], 'bad'); } }
+        if ((beh === 'aggr' || beh === 'gunman') && d < (this.def.aggroR || 18)) { this.state = 'chase'; if (beh === 'gunman' && !this.shout) { this.shout = true; shout({ x: this.x, y: this.y + 2.2, z: this.z }, ['¡Ahí está!', '¡Manos arriba!', '¡Por el Cañón Rojo!'][irnd(0, 2)], 'bad'); } }
         if (beh === 'prey' && d < 10) { this.state = 'flee'; this.t = 4; }
         if (beh === 'stalker') { if (hunting && d < (this.def.ambush ? 18 : 30) && !(torchOn && !this.def.ambush)) this.state = 'stalk'; else if (d < 6) this.state = 'chase'; }
-        if (beh === 'terr' && Math.hypot(P.x - this.home.x, P.z - this.home.z) < 13) { this.state = 'roar'; this.t = 0.9; floatText({ x: this.x, y: this.y + 1.8, z: this.z }, '¡GRRR!', 'bad'); }
+        if (beh === 'terr' && Math.hypot(P.x - this.home.x, P.z - this.home.z) < 13) { this.state = 'roar'; this.t = 0.9; shout({ x: this.x, y: this.y + 1.8, z: this.z }, '¡GRRR!', 'bad'); }
         break;
       case 'steal':
         tx = P.x; tz = P.z; spd = this.def.spd;
@@ -100,7 +125,7 @@ class Creature {
         break;
       case 'stalk': // pantera / serpiente / araña: se acerca despacio y casi invisible
         tx = P.x; tz = P.z; spd = this.def.spd * 0.45;
-        if (d < (this.def.ambush ? 6 : 9) && !(torchOn && !this.def.ambush)) { this.state = 'wind'; this.t = 0.6; this.pounce = true; this.tele = telegraph({ x: this.x, z: this.z, len: this.def.ambush ? 8 : 11, w: 1.2, ang: toP, dur: 0.6 }); }
+        if (d < (this.def.ambush ? 6 : 9) && !(torchOn && !this.def.ambush)) { this.state = 'wind'; this.t = 0.6; this.pounce = true; this.tele = telegraph({ x: this.x, z: this.z, len: this.def.ambush ? 8 : 11, w: 1.2, ang: toP, dur: 0.6, cid: this.nid }); }
         if (!hunting || d > 34 || (torchOn && !this.def.ambush)) this.state = 'wander';
         break;
       case 'roar':
@@ -116,7 +141,7 @@ class Creature {
           if (d > 34 && !this.aggro) this.state = 'wander';
           if (this.gunCd <= 0 && d < this.def.range + 3) {
             this.state = 'wind'; this.t = this.def.windup; this.aimLock = false; this.yaw = toP;
-            this.tele = telegraph({ x: this.x, z: this.z, len: Math.min(d + 3, 22), w: 0.45, ang: toP, dur: this.def.windup });
+            this.tele = telegraph({ x: this.x, z: this.z, len: Math.min(d + 3, 22), w: 0.45, ang: toP, dur: this.def.windup, cid: this.nid });
           }
           break;
         }
@@ -143,14 +168,14 @@ class Creature {
         if (this.t <= 0) {
           if (this.pounce) { this.state = 'leap'; this.t = 0.45; this.hitDone = false; }
           else {
-            if (d < this.def.range + this.r + 0.5 && Math.abs(angDiff(this.yaw, toP)) < 1.1) hurtPlayer(this.def.dmg, this, { bleed: this.def.bleed, poison: this.def.poison });
+            if (d < this.def.range + this.r + 0.5 && Math.abs(angDiff(this.yaw, toP)) < 1.1) hitTarget(P, this.def.dmg, this, { bleed: this.def.bleed, poison: this.def.poison });
             this.state = 'recover'; this.t = 0.7;
           }
         }
         break;
       case 'leap':
         pose = 'leap'; this.x += Math.sin(this.yaw) * 14 * dt; this.z += Math.cos(this.yaw) * 14 * dt;
-        if (!this.hitDone && d < this.r + 0.9) { this.hitDone = true; hurtPlayer(this.def.dmg * 1.4, this, { kb: 2, poison: this.def.poison }); }
+        if (!this.hitDone && d < this.r + 0.9) { this.hitDone = true; hitTarget(P, this.def.dmg * 1.4, this, { kb: 2, poison: this.def.poison }); }
         if (this.t <= 0) { this.state = 'recover'; this.t = 1.1; this.aggro = true; }
         break;
       case 'recover':
@@ -180,10 +205,10 @@ class Creature {
     m.group.position.set(this.x, this.y + (pose === 'leap' && !this.fly ? Math.sin((0.45 - this.t) / 0.45 * Math.PI) * 1.2 : 0), this.z);
     m.group.rotation.y = this.yaw;
     placeBlob(this.blob, this.x, this.z, this.fly ? this.y - heightAt(this.x, this.z) : 0, this.alpha > 0.5);
-    m.hurt = this.flashT;
+    m.hurt = this.flashT; this.poseN = pose; this.spdN = tx !== null ? spd : 0;
     if (this.human) {
       this.atkT = (this.atkT || 0) - dt;
-      const aiming = this.state === 'wind' || (beh === 'gunman' && this.state !== 'wander' && d < this.def.range + 4);
+      const aiming = this.aimN = this.state === 'wind' || (beh === 'gunman' && this.state !== 'wander' && d < this.def.range + 4);
       if (this.state === 'wind' || this.state === 'recover') m.group.rotation.y = this.yaw;
       animHumanoid(m, this.walk * 0.7, Math.min(1, spd / 4), this.atkT > 0 ? 1 - this.atkT / 0.3 : aiming ? 0.99 : -1, false, 0);
     } else animCreature(m, this.walk, Math.min(1, spd / 3), pose);
@@ -250,29 +275,57 @@ function spawnSpot(P) {
   return null;
 }
 
+// Botín de un animal abatido (en grupo lo recibe cada jugador)
+function loot(type, x, y, z) {
+  const P = G.P, d = CREATURES[type]; if (!d) return; const txt = [];
+  for (const [k, v] of Object.entries(d.drops)) { P.inv[k] = (P.inv[k] || 0) + v; txt.push(`+${v} ${k}`); }
+  const j = Math.round(irnd(d.coin[0], d.coin[1]) * (P.cls === 'cazador' ? 1.5 : 1));
+  if (j) { addMoney(j); txt.push(`+${j} ${coinLabel()}`); }
+  G.stats.kills++;
+  if (txt.length && Math.hypot(P.x - x, P.z - z) < 60) floatText({ x, y: y + 1.2, z }, txt.join('  '), 'good');
+}
+NET.h.loot = m => loot(m.ty, m.x, m.y, m.z);
+// Invitado: la lista de animales llega del anfitrión unas 10 veces por segundo
+NET.h.cr = m => {
+  if (!NET.guest || G.mode !== 'play') return; const seen = new Set();
+  for (const s of m.l) {
+    seen.add(s[0]); let c = G.creatures.find(c => c.nid === s[0]);
+    if (!c) { if (s[6] === 'dead' || !CREATURES[s[1]]) continue; c = new Creature(s[1], s[2], s[4], { nid: s[0], summoned: !!s[13] }); c.yaw = s[5]; G.creatures.push(c); }
+    if (s[6] === 'dead') { if (!c.dead) { c.dead = true; c.deadT = 1.2; } } else c.net = s;
+  }
+  for (const c of G.creatures) if (!seen.has(c.nid) && !c.dead) c.remove = true;
+};
+NET.h.noise = m => { if (NET.host) alertNoise(m.x, m.z, m.r); };
+
 export function updateCreatures(dt) {
-  const P = G.P;
+  if (NET.guest) {
+    for (const c of G.creatures) c.puppet(dt);
+    for (let i = G.creatures.length - 1; i >= 0; i--) if (G.creatures[i].remove) { G.creatures[i].dispose(); G.creatures.splice(i, 1); }
+    return;
+  }
+  const all = [G.P, ...NET.players()], near = (x, z) => Math.min(...all.map(p => Math.hypot(p.x - x, p.z - z)));
   spawnT -= dt;
   if (spawnT <= 0) {
     spawnT = 1.5;
     const count = t => G.creatures.filter(c => c.type === t && !c.dead).length;
-    const B = biome(), night = isNight() && !B.dark;
-    for (const [t, [day, nightN]] of Object.entries(B.spawn)) if (count(t) < (night ? nightN : day)) { const s = spawnSpot(P); if (s) G.creatures.push(new Creature(t, s.x, s.z)); }
+    const B = biome(), night = isNight() && !B.dark, more = 1 + 0.5 * (all.length - 1); // con más jugadores, más fauna
+    for (const [t, [day, nightN]] of Object.entries(B.spawn)) if (count(t) < Math.ceil((night ? nightN : day) * more)) { const s = spawnSpot(all[irnd(0, all.length - 1)]); if (s && near(s.x, s.z) > 24) G.creatures.push(new Creature(t, s.x, s.z)); }
     for (const h of tigerHomes) {
       if (h.respawn > 0) { h.respawn -= 1.5; continue; }
-      const alive = G.creatures.some(c => c.home === h && !c.dead);
-      if (!alive && Math.hypot(P.x - h.x, P.z - h.z) < 55 && Math.hypot(P.x - h.x, P.z - h.z) > 20) G.creatures.push(new Creature(B.terr, h.x, h.z, { home: h }));
+      const alive = G.creatures.some(c => c.home === h && !c.dead), d = near(h.x, h.z);
+      if (!alive && d < 55 && d > 20) G.creatures.push(new Creature(B.terr, h.x, h.z, { home: h }));
     }
   }
   for (const c of G.creatures) {
     c.update(dt);
-    const d = Math.hypot(c.x - P.x, c.z - P.z);
-    if (!c.summoned && d > 70) c.remove = true;
+    if (!c.summoned && near(c.x, c.z) > 70) c.remove = true;
   }
   for (let i = G.creatures.length - 1; i >= 0; i--) if (G.creatures[i].remove) { G.creatures[i].dispose(); G.creatures.splice(i, 1); }
+  if (NET.host && NET.n > 1) { snapT -= dt; if (snapT <= 0) { snapT = 0.1; NET.send({ t: 'cr', l: G.creatures.map(c => c.snap()) }); } }
 }
 // Un disparo o una explosión: las fieras cercanas se enteran (las presas huyen, las demás atacan)
 export function alertNoise(x, z, r) {
+  if (NET.guest) { NET.send({ t: 'noise', x: r1(x), z: r1(z), r }); return; }
   for (const c of G.creatures) {
     if (c.dead || Math.hypot(c.x - x, c.z - z) > r) continue;
     const b = c.def.beh; c.aggro = true;
