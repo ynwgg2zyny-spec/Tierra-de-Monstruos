@@ -141,9 +141,10 @@ function onGuest(conn) {
       const c = conns.get(id); if (!c || !m) return; c.seen = Date.now();
       if (m.t === 'me') {
         if (c.info) return;
-        for (const [oid, oc] of conns) if (oid !== id && oc.info && m.uid && oc.uid === m.uid) { conns.delete(oid); oc.conn.close(); } // el mismo dispositivo, que vuelve tras un corte
+        c.uid = m.uid; // antes de esperar a la firma: así dos intentos seguidos del mismo dispositivo no se cuelan a la vez
+        for (const [oid, oc] of conns) if (oid !== id && m.uid && oc.uid === m.uid) { conns.delete(oid); oc.conn.close(); } // el mismo dispositivo, que vuelve tras un corte
         if ([...conns.values()].filter(x => x.info).length >= MAX - 1) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 500); return; }
-        c.uid = m.uid; const sig = await signRoom(Net.code, m.nonce, conn.peer); if (!conns.has(id)) return; c.info = m.info; conn.send({ t: 'hello', id, world: world(), sig }); sendRoster(); for (const k in NET.h) if (k.startsWith('join')) NET.h[k](id); Net.onJoin && Net.onJoin(m.info.name); }
+        const sig = await signRoom(Net.code, m.nonce, conn.peer); if (!conns.has(id)) return; c.info = m.info; conn.send({ t: 'hello', id, world: world(), sig }); sendRoster(); for (const k in NET.h) if (k.startsWith('join')) NET.h[k](id); Net.onJoin && Net.onJoin(m.info.name); }
       else if (m.t === 's') { c.s = m.s; const o = others.get(id); if (o) o.s = m.s; }
       else if (NET.h[m.t]) NET.h[m.t](m, id);
     });

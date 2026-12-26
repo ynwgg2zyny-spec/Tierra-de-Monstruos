@@ -11,33 +11,33 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-  "./src/biomes.js": "./src/biomes.js?v=11",
-  "./src/boss.js": "./src/boss.js?v=11",
-  "./src/combat.js": "./src/combat.js?v=11",
-  "./src/crafting.js": "./src/crafting.js?v=11",
-  "./src/creatures.js": "./src/creatures.js?v=11",
-  "./src/data.js": "./src/data.js?v=11",
-  "./src/fx.js": "./src/fx.js?v=11",
-  "./src/input.js": "./src/input.js?v=11",
-  "./src/lore.js": "./src/lore.js?v=11",
-  "./src/main.js": "./src/main.js?v=11",
-  "./src/models.js": "./src/models.js?v=11",
-  "./src/net.js": "./src/net.js?v=11",
-  "./src/auth.js": "./src/auth.js?v=11",
-  "./src/sound.js": "./src/sound.js?v=11",
-  "./src/noise.js": "./src/noise.js?v=11",
-  "./src/player.js": "./src/player.js?v=11",
-  "./src/save.js": "./src/save.js?v=11",
-  "./src/state.js": "./src/state.js?v=11",
-  "./src/survival.js": "./src/survival.js?v=11",
-  "./src/toon.js": "./src/toon.js?v=11",
-  "./src/ui.js": "./src/ui.js?v=11",
-  "./src/world.js": "./src/world.js?v=11"
+  "./src/biomes.js": "./src/biomes.js?v=12",
+  "./src/boss.js": "./src/boss.js?v=12",
+  "./src/combat.js": "./src/combat.js?v=12",
+  "./src/crafting.js": "./src/crafting.js?v=12",
+  "./src/creatures.js": "./src/creatures.js?v=12",
+  "./src/data.js": "./src/data.js?v=12",
+  "./src/fx.js": "./src/fx.js?v=12",
+  "./src/input.js": "./src/input.js?v=12",
+  "./src/lore.js": "./src/lore.js?v=12",
+  "./src/main.js": "./src/main.js?v=12",
+  "./src/models.js": "./src/models.js?v=12",
+  "./src/net.js": "./src/net.js?v=12",
+  "./src/auth.js": "./src/auth.js?v=12",
+  "./src/sound.js": "./src/sound.js?v=12",
+  "./src/noise.js": "./src/noise.js?v=12",
+  "./src/player.js": "./src/player.js?v=12",
+  "./src/save.js": "./src/save.js?v=12",
+  "./src/state.js": "./src/state.js?v=12",
+  "./src/survival.js": "./src/survival.js?v=12",
+  "./src/toon.js": "./src/toon.js?v=12",
+  "./src/ui.js": "./src/ui.js?v=12",
+  "./src/world.js": "./src/world.js?v=12"
 } }
 </script>
 </head>
@@ -107,7 +107,7 @@
     </section>
     <div class="m-actions">
       <button class="big alt" id="btnCont" hidden>Continuar partida</button>
-      <button class="big" id="btnNew">Nueva partida</button>
+      <button class="big" id="btnNew" hidden>Nueva partida</button>
     </div>
     <section class="card" aria-label="Partida en grupo">
       <h3>Jugar en grupo</h3>
@@ -134,11 +134,11 @@
         <li><b>Monedas:</b> jade, oro, cristal de hielo, perlas y gemas. Cada mercado cobra en la suya; en la pestaña Cambio puedes cambiar las demás.</li>
       </ul>
     </details>
-    <p class="proto">Versión 3D · un jugador (cooperativo en camino). La partida se guarda en este navegador.</p>
+    <p class="proto">Versión 3D · cooperativo de 2 a 4 jugadores. Tu personaje se guarda en este navegador.</p>
   </div>
 </div>
 <div id="loading">Cargando…</div>
 <script>try { const t = sessionStorage.getItem('tdm3d-travel'); if (t) document.getElementById('loading').textContent = 'Viajando en tren a ' + t + '…'; } catch (e) { }</script>
-<script type="module" src="./src/main.js?v=11"></script>
+<script type="module" src="./src/main.js?v=12"></script>
 </body>
 </html>

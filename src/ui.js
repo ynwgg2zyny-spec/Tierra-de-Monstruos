@@ -63,7 +63,7 @@ export function toast(msg, kind = '', sec = 3) {
   const el = document.createElement('div'); el.className = 'toast ' + kind; el.textContent = msg;
   const box = $('#toasts'); box.appendChild(el);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => el.remove(), sec * 1000);
+  setTimeout(() => el.remove(), sec * 1000); return el;
 }
 export function bossIntro() {
   const el = $('#bossIntro'); el.hidden = false; el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');

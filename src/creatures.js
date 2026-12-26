@@ -11,6 +11,11 @@ import { toast } from './ui.js';
 import { mulberry32, angDiff, irnd, rnd } from './noise.js';
 
 let spawnT = 0, tigerHomes = [], nidN = 0, snapT = 0;
+// Zona tranquila alrededor de la estación (donde se empieza y está el mercader)
+const HOSTILE = { aggr: 1, gunman: 1, stalker: 1, terr: 1 };
+const CALM_P = 28, CALM_E = 32, CALM_OUT = 38, SPAWN_HOSTILE = 50, SPAWN_OTHER = 30, OUTSKIRTS = 80, REST = 40; // OUTSKIRTS: afueras, con la mitad de enemigos y REST segundos de respiro tras cada baja
+const toStation = o => Math.hypot(o.x - STATION_POS.x, o.z - STATION_POS.z);
+const lastKill = {};
 const r1 = n => Math.round(n * 10) / 10, r2 = n => Math.round(n * 100) / 100;
 
 class Creature {
@@ -43,6 +48,7 @@ class Creature {
     loot(this.type, this.x, this.y, this.z);
     if (NET.host) NET.send({ t: 'loot', ty: this.type, x: r1(this.x), y: r1(this.y), z: r1(this.z) }); // en grupo, el botín es para todos
     if (this.home) this.home.respawn = 150;
+    lastKill[this.type] = performance.now();
   }
   // Invitado: el animal lo mueve el anfitrión; aquí solo se dibuja siguiendo lo que llega
   puppet(dt) {
@@ -93,6 +99,10 @@ class Creature {
     const torchOn = P.items.antorcha && (night || G.weather.rain > 0.5);
     const hunting = night || this.def.ambush; // las serpientes y arañas acechan también de día
     const beh = this.def.beh;
+    // sin provocar, ningún enemigo entra en la zona de la estación ni ataca a quien está en ella
+    const calm = !this.summoned && !this.aggro && HOSTILE[beh] && (toStation(P) < CALM_P || toStation(this) < CALM_E);
+    if (calm && (this.state === 'chase' || this.state === 'stalk' || this.state === 'roar' || (this.state === 'wander' && toStation(this) < CALM_E))) { this.state = 'retreat'; this.t = 8; }
+    if (this.state === 'retreat' && this.aggro) this.state = 'chase';
 
     // evitar campamento (hoguera / empalizada)
     if (G.camp && !this.summoned) {
@@ -106,10 +116,15 @@ class Creature {
         if (this.t <= 0 || Math.hypot(this.wx - this.x, this.wz - this.z) < 1) { this.t = rnd(2, 6); const a = rnd(0, 6.28), rr = rnd(3, 10); this.wx = this.x + Math.cos(a) * rr; this.wz = this.z + Math.sin(a) * rr; if (this.home) { this.wx = this.home.x + Math.cos(a) * 8; this.wz = this.home.z + Math.sin(a) * 8; } }
         tx = this.wx; tz = this.wz; spd = this.def.spd * 0.3;
         if (beh === 'thief' && P.inv.fruta > 0 && d < 11 && !(this.stoleCd > 0)) this.state = 'steal';
+        if (calm) break;
         if ((beh === 'aggr' || beh === 'gunman') && d < (this.def.aggroR || 18)) { this.state = 'chase'; if (beh === 'gunman' && !this.shout) { this.shout = true; shout({ x: this.x, y: this.y + 2.2, z: this.z }, ['¡Ahí está!', '¡Manos arriba!', '¡Por el Cañón Rojo!'][irnd(0, 2)], 'bad'); } }
         if (beh === 'prey' && d < 10) { this.state = 'flee'; this.t = 4; }
         if (beh === 'stalker') { if (hunting && d < (this.def.ambush ? 18 : 30) && !(torchOn && !this.def.ambush)) this.state = 'stalk'; else if (d < 6) this.state = 'chase'; }
         if (beh === 'terr' && Math.hypot(P.x - this.home.x, P.z - this.home.z) < 13) { this.state = 'roar'; this.t = 0.9; shout({ x: this.x, y: this.y + 1.8, z: this.z }, '¡GRRR!', 'bad'); }
+        break;
+      case 'retreat': // se aleja de la estación
+        tx = this.x + (this.x - STATION_POS.x); tz = this.z + (this.z - STATION_POS.z); spd = this.def.spd * 0.7;
+        if (this.t <= 0 || toStation(this) > CALM_OUT) { this.state = 'wander'; this.t = 0; }
         break;
       case 'steal':
         tx = P.x; tz = P.z; spd = this.def.spd;
@@ -249,7 +264,7 @@ export function initCreatures(seed) {
   const nearWater = (x, z) => [[4, 0], [-4, 0], [0, 4], [0, -4], [7, 7], [-7, -7]].some(([a, b]) => isWater(x + a, z + b));
   for (let k = 0; tigerHomes.length < 3 && k < 3000; k++) {
     const x = (r() - 0.5) * 190, z = (r() - 0.5) * 190;
-    if (Math.hypot(x - STATION_POS.x, z - STATION_POS.z) < 40 || Math.hypot(x - ARENA_POS.x, z - ARENA_POS.z) < 35 || isWater(x, z) || isWall(x, z)) continue;
+    if (Math.hypot(x - STATION_POS.x, z - STATION_POS.z) < 60 || Math.hypot(x - ARENA_POS.x, z - ARENA_POS.z) < 35 || isWater(x, z) || isWall(x, z)) continue;
     if (CREATURES[B.terr].water && !nearWater(x, z) && k < 2500) continue;
     if (tigerHomes.some(h => Math.hypot(h.x - x, h.z - z) < 50)) continue;
     tigerHomes.push({ x, z, alive: false, respawn: 0 });
@@ -264,12 +279,12 @@ export function summonMonkeys(x, z, n, type = 'monoFurioso') {
   }
 }
 
-function spawnSpot(P) {
+function spawnSpot(P, hostile) {
   for (let k = 0; k < 8; k++) {
     const a = rnd(0, 6.28), d = rnd(28, 42), x = P.x + Math.cos(a) * d, z = P.z + Math.sin(a) * d;
     if (Math.abs(x) > 110 || Math.abs(z) > 110 || isWater(x, z) || isWall(x, z)) continue;
-    if (Math.hypot(x - STATION_POS.x, z - STATION_POS.z) < 22 || Math.hypot(x - ARENA_POS.x, z - ARENA_POS.z) < 28) continue;
-    if (G.camp && Math.hypot(x - G.camp.x, z - G.camp.z) < 14) continue;
+    if (Math.hypot(x - STATION_POS.x, z - STATION_POS.z) < (hostile ? SPAWN_HOSTILE : SPAWN_OTHER) || Math.hypot(x - ARENA_POS.x, z - ARENA_POS.z) < 28) continue;
+    if (G.camp && Math.hypot(x - G.camp.x, z - G.camp.z) < (hostile ? 30 : 14)) continue;
     return { x, z };
   }
   return null;
@@ -309,7 +324,11 @@ export function updateCreatures(dt) {
     spawnT = 1.5;
     const count = t => G.creatures.filter(c => c.type === t && !c.dead).length;
     const B = biome(), night = isNight() && !B.dark, more = 1 + 0.5 * (all.length - 1); // con más jugadores, más fauna
-    for (const [t, [day, nightN]] of Object.entries(B.spawn)) if (count(t) < Math.ceil((night ? nightN : day) * more)) { const s = spawnSpot(all[irnd(0, all.length - 1)]); if (s && near(s.x, s.z) > 24) G.creatures.push(new Creature(t, s.x, s.z)); }
+    for (const [t, [day, nightN]] of Object.entries(B.spawn)) {
+      const p = all[irnd(0, all.length - 1)], beh = CREATURES[t].beh, hostile = !!HOSTILE[beh], quiet = beh !== 'prey' && toStation(p) < OUTSKIRTS;
+      if (count(t) >= Math.ceil((night ? nightN : day) * more * (quiet ? 0.5 : 1)) || (quiet && performance.now() - (lastKill[t] || -1e9) < REST * 1000)) continue;
+      const s = spawnSpot(p, hostile); if (s && near(s.x, s.z) > 24) G.creatures.push(new Creature(t, s.x, s.z));
+    }
     for (const h of tigerHomes) {
       if (h.respawn > 0) { h.respawn -= 1.5; continue; }
       const alive = G.creatures.some(c => c.home === h && !c.dead), d = near(h.x, h.z);

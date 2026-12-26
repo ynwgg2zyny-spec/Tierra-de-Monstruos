@@ -73,7 +73,9 @@ function charFor(s, seed, biomeId) {
   if (!(P.hp > 0)) P.hp = P.maxHp * 0.6;
   return P;
 }
+// Jugar en solitario es solo para los dispositivos con la clave de anfitrión; los demás entran con el código de una sala
 function startNew() {
+  if (!canHost()) return;
   const seed = (Math.random() * 1e9) | 0;
   if (worldSeed !== null && (worldSeed !== seed || G.biome !== 'jungla')) { try { sessionStorage.setItem('tdm3d-new', JSON.stringify(G.look)); } catch (e) { } location.reload(); return; }
   G.biome = 'jungla';
@@ -87,6 +89,7 @@ function startNew() {
   save();
 }
 function startContinue(travelled = false) {
+  if (!canHost()) return;
   const s = loadSave(); if (!s) return startNew();
   G.biome = s.biome;
   if (!ensureWorld(s.seed)) return;
@@ -112,7 +115,8 @@ function begin() {
 /* ---------------- Partida en grupo ---------------- */
 Net.onJoin = n => toast(`${n} se ha unido a la partida.`, 'good', 5);
 Net.onLeave = n => toast(`${n} ha salido de la partida.`, '', 5);
-let netTravel = false;
+let netTravel = false, cut = null; // cut: aviso de conexión cortada; mientras está, el juego del invitado se detiene
+const endCut = () => { if (cut) cut.remove(); cut = null; };
 // Espera a que la pantalla esté encendida y el juego a la vista (no sirve de nada reconectar con el dispositivo dormido)
 const awake = () => new Promise(ok => { if (!document.hidden) return ok(); const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); ok(); } }; document.addEventListener('visibilitychange', f); });
 // En grupo, que la pantalla no se apague sola aunque el jugador esté quieto: al bloquearse el iPad se corta la conexión
@@ -134,8 +138,9 @@ const rejoinSoon = code => { try { sessionStorage.setItem('tdm3d-join', code); }
 Net.onTravel = () => { if (netTravel) return; netTravel = true; save(); toast('El tren sale hacia otro territorio…', 'good', 4); rejoinSoon(Net.code); };
 Net.onLost = () => {
   if (netTravel || G.mode !== 'play') return;
-  const code = Net.code; toast('Se ha cortado la conexión con la sala. Intentando volver…', 'bad', 6);
+  const code = Net.code; endCut(); cut = toast('Se ha cortado la conexión con la sala. Intentando volver…', 'bad', 3600);
   awake().then(() => joinGame(code, { name: G.P.name, cls: G.P.cls, skin: G.P.skin, outfit: G.P.outfit }, 90)).then(w => {
+    endCut();
     if (w.seed !== G.seed || w.biome !== G.biome) { netTravel = true; save(); rejoinSoon(code); } else toast('Conexión recuperada.', 'good');
   }).catch(e => { if (G.mode !== 'play' || !G.guest || (e && e.type === 'left')) return; toast('No se ha podido volver a la sala. Quien la creó puede haber salido.', 'bad', 9); save(); quitToMenu(); });
 };
@@ -160,7 +165,7 @@ async function startGuest(code) {
   return true;
 }
 function quitToMenu() {
-  leaveGame(); G.guest = false;
+  endCut(); leaveGame(); G.guest = false;
   G.mode = 'menu'; G.paused = true; $('#hud').hidden = true; $('#menu').hidden = false; refreshMenu();
 }
 
@@ -171,8 +176,8 @@ function refreshMenu() {
   $('#classes').innerHTML = Object.entries(CLASSES).map(([k, c]) => `<button class="cls ${L.cls === k ? 'on' : ''}" data-cls="${k}"><b>${c.n}</b><span>${c.d}</span><em>${c.skill} · ${WEAPONS[c.weapon].n}</em></button>`).join('');
   $('#swSkin').innerHTML = SKINS.map(c => `<button style="--c:${c}" data-skin="${c}" class="${L.skin === c ? 'on' : ''}" aria-label="Piel"></button>`).join('');
   $('#swOutfit').innerHTML = OUTFITS.map(c => `<button style="--c:${c}" data-outfit="${c}" class="${L.outfit === c ? 'on' : ''}" aria-label="Ropa"></button>`).join('');
-  $('#btnCont').hidden = !loadSave();
-  $('#btnHost').hidden = !canHost(); $('#grpNote').textContent = canHost() ? 'De 2 a 4 jugadores, cada uno con su dispositivo. Crea la partida y di el código de 4 letras a los demás.' : 'Escribe el código de 4 letras que te dé quien organiza la partida.';
+  $('#btnCont').hidden = !canHost() || !loadSave(); $('#btnNew').hidden = !canHost();
+  $('#btnHost').hidden = !canHost(); $('#grpNote').textContent = canHost() ? 'De 2 a 4 jugadores, cada uno con su dispositivo. Crea la partida y di el código de 4 letras a los demás.' : 'Este juego es solo para partidas en grupo. Escribe el código de 4 letras que te dé el anfitrión.';
   drawPreview();
 }
 function drawPreview() {
@@ -264,7 +269,7 @@ function tick(now) {
   if (!G.paused || G.mode !== 'play') FXU.time.value += dt;
   if (G.mode === 'play') {
     if (took('menu') && !sheetOpen()) openPause();
-    if (!G.paused || NET.on) { // en grupo el mundo no se detiene al abrir un menú (las fieras dejan en paz a quien lo tiene abierto)
+    if (!cut && (!G.paused || NET.on)) { // en grupo el mundo no se detiene al abrir un menú (las fieras dejan en paz a quien lo tiene abierto)
       let wdt = dt; if (G.hitstop > 0) { G.hitstop -= dt; wdt = dt * 0.08; }
       if (!G.paused || R.dead > 0) updatePlayer(wdt); updateCreatures(wdt); updateBoss(wdt); updateCombat(wdt); updateSurvival(wdt); updateCamp(wdt);
       worldT -= dt; if (worldT <= 0) { worldT = 0.5; updateWorld(0.5); }
@@ -289,8 +294,8 @@ try { pendingNew = JSON.parse(sessionStorage.getItem('tdm3d-new') || 'null'); se
 const s0 = loadSave();
 const menuWorld = () => { G.biome = s0 ? s0.biome : 'jungla'; ensureWorld(s0 ? s0.seed : 12345); applyQuality(); };
 if (joinCode) startGuest(joinCode).then(ok => { if (!ok) menuWorld(); });
-else if (pendingNew) { Object.assign(G.look, pendingNew); startNew(); }
-else if (travelling && s0) startContinue(true);
+else if (pendingNew && canHost()) { Object.assign(G.look, pendingNew); startNew(); }
+else if (travelling && s0 && canHost()) startContinue(true);
 else menuWorld();
 requestAnimationFrame(frame);
 $('#loading').hidden = true;
